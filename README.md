@@ -1,4 +1,26 @@
-# Rack Planner
+## Why
+Because author activity was last year. But stil this is his project and all credits.
+
+I will update sockets and parts library, in case some one want to help, fill free to open issue
+
+# My changes/improvements. One important thing - this is vibe codding. But it works
+ - **Rear/Front View**
+ - **Save/restore project**
+ - **Export as pdf/png**
+ - **Custom panel designer** you can place various sockets on panel - powercon/xlr/ethercon etc.(i will update this list) You can batch add sockets
+![alt text](panel_designer2.png)
+![alt text](panels_search.png)
+
+ # Plans
+ - **Side view/depth control**
+ - **Wiring**
+
+---
+---
+---
+
+# Original README
+## Rack Planner
 
 Rack Planner is a web-based tool designed to help you visually plan and organize your server racks. Whether you're working with a standard 19-inch rack or a smaller 10-inch mini rack, our tool provides a simple and intuitive interface to design your setup.
 
@@ -8,6 +30,7 @@ Rack Planner is a web-based tool designed to help you visually plan and organize
 - **Support for Multiple Rack Sizes:** Plan for both 19-inch and 10-inch racks.
 - **Component Library:** A library of common and generic rack-mountable items is available to get you started.
 - **Custom Items:** Create your own custom items for your 3D printed parts or DIY projects.
+- **Custom Panels:** Design rack-width panels with grid-snapped SVG sockets. Add SVGs to `src/assets/sockets` using `NAME_WIDTHxHEIGHT[_IN|_OUT].svg`; the designer parses each filename to build the searchable socket catalog. Socket placements and quantities are saved with the panel.
 - **Work in Progress:** This is a working prototype with more features to come, including public profiles to share your rack setup with friends.
 
 ## Getting Started

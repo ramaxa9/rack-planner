@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="60mm" height="60mm" viewBox="0 0 170.079 170.079">
+  <title>Schuko socket</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <g>
+      <path d="M34.016 14.173 L136.063 14.173 C147.022 14.173 155.906 23.057 155.906 34.016 L155.906 136.063 C155.906 147.022 147.022 155.906 136.063 155.906 L34.016 155.906 C23.057 155.906 14.173 147.022 14.173 136.063 L14.173 34.016 C14.173 23.057 23.057 14.173 34.016 14.173 Z" fill="#25292d" stroke="#111111" stroke-width="3.969" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M39.685 25.512 L130.394 25.512 C138.221 25.512 144.567 31.857 144.567 39.685 L144.567 130.394 C144.567 138.221 138.221 144.567 130.394 144.567 L39.685 144.567 C31.857 144.567 25.512 138.221 25.512 130.394 L25.512 39.685 C25.512 31.857 31.857 25.512 39.685 25.512 Z" fill="#454b50" stroke="#999999" stroke-width="1.984" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="85.039" cy="85.039" r="48.189" fill="#1b1f23" stroke="#888888" stroke-width="2.268" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="66.614" cy="85.039" r="6.52" fill="#050607" stroke="#777777" stroke-width="1.134" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="103.465" cy="85.039" r="6.52" fill="#050607" stroke="#777777" stroke-width="1.134" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M79.37 34.016 L90.709 34.016 C92.274 34.016 93.543 35.285 93.543 36.85 L93.543 39.685 C93.543 41.251 92.274 42.52 90.709 42.52 L79.37 42.52 C77.805 42.52 76.535 41.251 76.535 39.685 L76.535 36.85 C76.535 35.285 77.805 34.016 79.37 34.016 Z" fill="#c3c6c8" stroke="#777777" stroke-width="1.134" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M79.37 127.559 L90.709 127.559 C92.274 127.559 93.543 128.828 93.543 130.394 L93.543 133.228 C93.543 134.794 92.274 136.063 90.709 136.063 L79.37 136.063 C77.805 136.063 76.535 134.794 76.535 133.228 L76.535 130.394 C76.535 128.828 77.805 127.559 79.37 127.559 Z" fill="#c3c6c8" stroke="#777777" stroke-width="1.134" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="34.016" cy="34.016" r="5.102" fill="#b8b8b8" stroke="#333333" stroke-width="1.984" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M31.465 34.016 L36.567 34.016 M34.016 31.465 L34.016 36.567" fill="none" stroke="#555555" stroke-width="1.276" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="136.063" cy="34.016" r="5.102" fill="#b8b8b8" stroke="#333333" stroke-width="1.984" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M133.512 34.016 L138.614 34.016 M136.063 31.465 L136.063 36.567" fill="none" stroke="#555555" stroke-width="1.276" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="34.016" cy="136.063" r="5.102" fill="#b8b8b8" stroke="#333333" stroke-width="1.984" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M31.465 136.063 L36.567 136.063 M34.016 133.512 L34.016 138.614" fill="none" stroke="#555555" stroke-width="1.276" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="136.063" cy="136.063" r="5.102" fill="#b8b8b8" stroke="#333333" stroke-width="1.984" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M133.512 136.063 L138.614 136.063 M136.063 133.512 L136.063 138.614" fill="none" stroke="#555555" stroke-width="1.276" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g>
+      <rect x="0" y="0" width="170.079" height="22.846" fill="#000000"/>
+      <text transform="matrix(1 0 0 1 85.039 16.815)" x="0" y="0" xml:space="preserve" font-family="&apos;Source Sans 3&apos;, sans-serif" font-size="16" font-weight="bold" fill="#e6e6e6" text-anchor="middle"><tspan x="0" y="0">Schuko</tspan></text>
+    </g>
+  </g>
+</svg>

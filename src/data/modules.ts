@@ -1,5 +1,7 @@
 import type { RackModule } from '../types';
 
+export const MODULE_HEIGHT_OPTIONS = [0.5, 1, 2, 3, 4, 5, 6, 8, 10] as const;
+
 export const PREDEFINED_MODULES: RackModule[] = [
     // Generics
     { id: 'gen-05u', name: 'Generic 0.5U', uSize: 0.5, type: 'generic', color: 'bg-gray-700' },

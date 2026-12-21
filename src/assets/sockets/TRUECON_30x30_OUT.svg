@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="70mm" height="70mm" viewBox="0 0 198.425 198.425">
+  <defs>
+    <linearGradient id="linear-gradient-1" x1="6.615" y1="6.615" x2="6.615" y2="191.812" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#50565b"/>
+      <stop offset="0.45" stop-color="#202428"/>
+      <stop offset="1" stop-color="#090b0d"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-2" x1="26.126" y1="26.126" x2="40.015" y2="40.015" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f0f1f2"/>
+      <stop offset="0.35" stop-color="#777d82"/>
+      <stop offset="0.7" stop-color="#d7dadd"/>
+      <stop offset="1" stop-color="#555b60"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-3" x1="158.41" y1="158.41" x2="172.299" y2="172.299" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f0f1f2"/>
+      <stop offset="0.35" stop-color="#777d82"/>
+      <stop offset="0.7" stop-color="#d7dadd"/>
+      <stop offset="1" stop-color="#555b60"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-4" x1="32.74" y1="32.74" x2="165.685" y2="165.685" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f0f1f2"/>
+      <stop offset="0.35" stop-color="#777d82"/>
+      <stop offset="0.7" stop-color="#d7dadd"/>
+      <stop offset="1" stop-color="#555b60"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-5" x1="41.338" y1="41.338" x2="41.338" y2="157.087" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#50565b"/>
+      <stop offset="0.45" stop-color="#202428"/>
+      <stop offset="1" stop-color="#090b0d"/>
+    </linearGradient>
+    <radialGradient id="radial-gradient-1" cx="99.213" cy="99.213" r="48.945" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#050607"/>
+      <stop offset="0.72" stop-color="#111519"/>
+      <stop offset="1" stop-color="#363c41"/>
+    </radialGradient>
+  </defs>
+  <title>TRUECON OUT</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M33.071 6.615 L165.355 6.615 C179.966 6.615 191.812 18.459 191.812 33.071 L191.812 165.355 C191.812 179.966 179.966 191.812 165.355 191.812 L33.071 191.812 C18.459 191.812 6.615 179.966 6.615 165.355 L6.615 33.071 C6.615 18.459 18.459 6.615 33.071 6.615 Z" fill="url(#linear-gradient-1)" stroke="#080a0c" stroke-width="3.402" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M36.378 16.535 L162.048 16.535 C173.006 16.535 181.89 25.419 181.89 36.378 L181.89 162.048 C181.89 173.006 173.006 181.89 162.048 181.89 L36.378 181.89 C25.419 181.89 16.535 173.006 16.535 162.048 L16.535 36.378 C16.535 25.419 25.419 16.535 36.378 16.535 Z" fill="#30363b" stroke="#737a80" stroke-width="1.843" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M39.685 23.15 L158.74 23.15 C167.873 23.15 175.275 30.552 175.275 39.685 L175.275 158.74 C175.275 167.873 167.873 175.275 158.74 175.275 L39.685 175.275 C30.552 175.275 23.15 167.873 23.15 158.74 L23.15 39.685 C23.15 30.552 30.552 23.15 39.685 23.15 Z" fill="none" stroke="#111518" stroke-width="2.268" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="33.071" cy="33.071" r="6.945" fill="url(#linear-gradient-2)" stroke="#24282b" stroke-width="1.843" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="33.071" cy="33.071" r="4.795" fill="#8b9297" stroke="#42484d" stroke-width="1.134" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="29.598" y1="33.071" x2="36.543" y2="33.071" fill="#000000" stroke="#252a2e" stroke-width="1.843" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="165.355" cy="165.355" r="6.945" fill="url(#linear-gradient-3)" stroke="#24282b" stroke-width="1.843" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="165.355" cy="165.355" r="4.795" fill="#8b9297" stroke="#42484d" stroke-width="1.134" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="161.882" y1="165.355" x2="168.827" y2="165.355" fill="#000000" stroke="#252a2e" stroke-width="1.843" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="99.213" cy="99.213" r="73.417" fill="#090b0d" stroke="#777e83" stroke-width="2.409" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="99.213" cy="99.213" r="66.472" fill="url(#linear-gradient-4)" stroke="#171b1e" stroke-width="2.835" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="99.213" cy="99.213" r="57.874" fill="url(#linear-gradient-5)" stroke="#a2a8ad" stroke-width="1.559" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="99.213" cy="99.213" r="48.945" fill="url(#radial-gradient-1)" stroke="#050607" stroke-width="2.835" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="79.37" y="40.015" width="39.685" height="13.891" fill="#080a0c" stroke="#969da2" stroke-width="1.843" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="39.024" y="87.637" width="13.89" height="23.151" fill="#080a0c" stroke="#777e83" stroke-width="1.417" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="145.512" y="87.637" width="13.89" height="23.151" fill="#080a0c" stroke="#777e83" stroke-width="1.417" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="99.213" cy="79.37" r="10.417" fill="#07090a" stroke="#aeb4b8" stroke-width="1.559" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="99.213" cy="79.37" r="5.126" fill="#c6a45e" stroke="#5d4825" stroke-width="1.276" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="99.213" cy="79.37" r="1.819" fill="#f3d48b"/>
+    <circle cx="82.015" cy="112.441" r="10.417" fill="#07090a" stroke="#aeb4b8" stroke-width="1.559" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="82.015" cy="112.441" r="5.126" fill="#c6a45e" stroke="#5d4825" stroke-width="1.276" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="82.015" cy="112.441" r="1.819" fill="#f3d48b"/>
+    <circle cx="116.41" cy="112.441" r="10.417" fill="#07090a" stroke="#aeb4b8" stroke-width="1.559" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="116.41" cy="112.441" r="5.126" fill="#c6a45e" stroke="#5d4825" stroke-width="1.276" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="116.41" cy="112.441" r="1.819" fill="#f3d48b"/>
+    <path d="M69.449 143.858 C89.292 153.118 109.135 153.118 128.976 143.858" fill="none" stroke="#6b7277" stroke-width="1.984" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M56.22 56.22 C49.606 62.834 46.299 70.552 46.299 79.37 M142.205 56.22 C148.819 62.834 152.126 70.552 152.126 79.37" fill="none" stroke="#b6bcc0" stroke-width="1.701" stroke-linecap="round" stroke-linejoin="round"/>
+    <g>
+      <rect x="0" y="0" width="198.425" height="26.654" fill="#000000"/>
+      <rect x="56.243" y="171.77" width="85.938" height="26.655" fill="#000000"/>
+      <text transform="matrix(1.167 0 0 1.167 99.212 19.617)" x="0" y="0" xml:space="preserve" font-family="&apos;Source Sans 3&apos;, sans-serif" font-size="16" font-weight="bold" fill="#e6e6e6" text-anchor="middle"><tspan x="0" y="0">TRUECON</tspan></text>
+      <text transform="matrix(1.167 0 0 1.167 99.212 191.389)" x="0" y="0" xml:space="preserve" font-family="&apos;Source Sans 3&apos;, sans-serif" font-size="16" font-weight="bold" fill="#e6e6e6" text-anchor="middle"><tspan x="0" y="0">OUT</tspan></text>
+    </g>
+  </g>
+</svg>

@@ -10,11 +10,26 @@ import {
     Move,
     Pencil,
     Power,
+    Download,
+    FolderOpen,
+    Image,
+    FileText,
+    ArrowLeftRight,
 } from 'lucide-react';
-import type { ModuleType, RackModule, RackSettings, RackSlot, RackWidth } from './types';
+import { toPng } from 'html-to-image';
+import type {
+    ModuleType,
+    PanelSocket,
+    RackModule,
+    RackSettings,
+    RackSlot,
+    RackWidth,
+} from './types';
 import { ModuleFace } from './components/ModuleFace';
+import { CustomPanelDesigner } from './components/CustomPanelDesigner';
 import { COLOR_OPTIONS } from './constants/colors';
-import { PREDEFINED_MODULES } from './data/modules';
+import { MODULE_HEIGHT_OPTIONS, PREDEFINED_MODULES } from './data/modules';
+import { getPanelSocketQuantities, PANEL_SOCKET_TEMPLATES } from './data/panelSockets';
 
 // --- Constants for Proportional Rendering ---
 const U_PIXELS = 90;
@@ -22,6 +37,29 @@ const PIXELS_PER_INCH = U_PIXELS / 1.75;
 const WIDTH_19_INCH = Math.round(19 * PIXELS_PER_INCH);
 const WIDTH_10_INCH = Math.round(10 * PIXELS_PER_INCH);
 const RAIL_WIDTH = Math.round(0.625 * PIXELS_PER_INCH);
+
+type RackView = 'front' | 'rear';
+
+const getSlotModuleId = (slot: RackSlot, view: RackView) =>
+    view === 'rear' ? slot.rearModuleId ?? null : slot.moduleId;
+
+const getSlotModule = (slot: RackSlot, view: RackView) =>
+    view === 'rear' ? slot.rearModule : slot.module;
+
+const clearSlotView = (slot: RackSlot, view: RackView): RackSlot =>
+    view === 'rear'
+        ? { ...slot, rearModuleId: null, rearModule: undefined }
+        : { ...slot, moduleId: null, module: undefined };
+
+const setSlotView = (
+    slot: RackSlot,
+    view: RackView,
+    moduleId: string,
+    module: RackModule
+): RackSlot =>
+    view === 'rear'
+        ? { ...slot, rearModuleId: moduleId, rearModule: module }
+        : { ...slot, moduleId, module };
 
 
 
@@ -36,6 +74,8 @@ export default function App() {
 
     const [scale, setScale] = useState(1);
     const containerRef = useRef<HTMLDivElement>(null);
+    const rackExportRef = useRef<HTMLDivElement>(null);
+    const configInputRef = useRef<HTMLInputElement>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const [isDarkMode, setIsDarkMode] = useState(() => {
         if (typeof window !== 'undefined') {
@@ -48,6 +88,7 @@ export default function App() {
         return false;
     });
     const [areAnimationsEnabled, setAreAnimationsEnabled] = useState(true);
+    const [isRearView, setIsRearView] = useState(false);
     const [draggedItem, setDraggedItem] = useState<{ module: RackModule; originalIndex?: number } | null>(null);
     const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
     const [searchQuery, setSearchQuery] = useState('');
@@ -59,6 +100,9 @@ export default function App() {
     const [customColor, setCustomColor] = useState(COLOR_OPTIONS[0].value);
     const [customImage, setCustomImage] = useState<string | null>(null);
     const [customShowName, setCustomShowName] = useState(true);
+    const [customPanelSockets, setCustomPanelSockets] = useState<PanelSocket[]>([]);
+    const [isPanelDesignerOpen, setIsPanelDesignerOpen] = useState(false);
+    const customPanelSocketQuantities = getPanelSocketQuantities(customPanelSockets);
 
     useEffect(() => {
         if (isDarkMode) {
@@ -135,14 +179,18 @@ export default function App() {
                         newSlots.push({
                             uPosition: oldSlot.uPosition,
                             moduleId: oldSlot.moduleId,
-                            module: oldSlot.module
+                            module: oldSlot.module,
+                            rearModuleId: oldSlot.rearModuleId,
+                            rearModule: oldSlot.rearModule,
                         });
 
                         // 2. Bottom Half (U position - 0.5)
                         newSlots.push({
                             uPosition: oldSlot.uPosition - 0.5,
                             moduleId: oldSlot.moduleId,
-                            module: oldSlot.module
+                            module: oldSlot.module,
+                            rearModuleId: oldSlot.rearModuleId,
+                            rearModule: oldSlot.rearModule,
                         });
                     });
 
@@ -215,7 +263,9 @@ export default function App() {
             const slotsToRemove = rackSlots.slice(0, slotsToRemoveCount);
 
             // Safety check
-            const hasModules = slotsToRemove.some((s) => s.moduleId !== null);
+            const hasModules = slotsToRemove.some(
+                (slot) => slot.moduleId !== null || slot.rearModuleId != null
+            );
             if (hasModules) {
                 if (!confirm(`Reducing size will remove modules in the top ${slotsToRemoveCount / 2}U. Continue?`)) {
                     return; // Abort
@@ -250,7 +300,10 @@ export default function App() {
 
         let originalModuleId: string | null = null;
         if (originalIndex !== undefined && rackSlots[originalIndex]) {
-            originalModuleId = rackSlots[originalIndex].moduleId;
+            originalModuleId = getSlotModuleId(
+                rackSlots[originalIndex],
+                isRearView ? 'rear' : 'front'
+            );
         }
 
         for (let i = 0; i < slotsNeeded; i++) {
@@ -258,9 +311,10 @@ export default function App() {
             if (slotIndex >= rackSlots.length) return false;
 
             const slot = rackSlots[slotIndex];
-            if (slot.moduleId !== null) {
+            const occupiedModuleId = getSlotModuleId(slot, isRearView ? 'rear' : 'front');
+            if (occupiedModuleId !== null) {
                 // If it's occupied, check if it's the module we are currently moving
-                if (originalModuleId && slot.moduleId === originalModuleId) {
+                if (originalModuleId && occupiedModuleId === originalModuleId) {
                     continue; // Same module, safe.
                 }
                 return false; // Collision with another module
@@ -291,8 +345,8 @@ export default function App() {
                 const nextSlot = rackSlots[index + 1];
                 if (
                     nextSlot &&
-                    rackSlots[index].moduleId === null &&
-                    nextSlot.moduleId === null
+                    getSlotModuleId(rackSlots[index], isRearView ? 'rear' : 'front') === null &&
+                    getSlotModuleId(nextSlot, isRearView ? 'rear' : 'front') === null
                 ) {
                     // This is a merged empty 1U slot. Check cursor position.
                     const rect = e.currentTarget.getBoundingClientRect();
@@ -338,11 +392,12 @@ export default function App() {
 
         // 1. Clear old position if moving
         if (originalIndex !== undefined) {
-            const originalId = newSlots[originalIndex].moduleId;
+            const view = isRearView ? 'rear' : 'front';
+            const originalId = getSlotModuleId(newSlots[originalIndex], view);
             if (originalId) {
                 for (let i = 0; i < newSlots.length; i++) {
-                    if (newSlots[i].moduleId === originalId) {
-                        newSlots[i] = { ...newSlots[i], moduleId: null, module: undefined };
+                    if (getSlotModuleId(newSlots[i], view) === originalId) {
+                        newSlots[i] = clearSlotView(newSlots[i], view);
                     }
                 }
             }
@@ -351,15 +406,16 @@ export default function App() {
         // 2. Place item
         const instanceId =
             originalIndex !== undefined
-                ? rackSlots[originalIndex!].moduleId!
+                ? getSlotModuleId(rackSlots[originalIndex], isRearView ? 'rear' : 'front')!
                 : `${module.id}-${Date.now()}`;
 
         for (let i = 0; i < slotsNeeded; i++) {
-            newSlots[targetIndex + i] = {
-                ...newSlots[targetIndex + i],
-                moduleId: instanceId,
-                module: module,
-            };
+            newSlots[targetIndex + i] = setSlotView(
+                newSlots[targetIndex + i],
+                isRearView ? 'rear' : 'front',
+                instanceId,
+                module
+            );
         }
 
         setRackSlots(newSlots);
@@ -386,6 +442,7 @@ export default function App() {
         setCustomColor(module.color || COLOR_OPTIONS[0].value);
         setCustomImage(module.image || null);
         setCustomShowName(module.showName !== false); // Default true
+        setCustomPanelSockets(module.panelSockets || []);
         setEditingModuleId(module.id);
         setLibraryTab('custom');
     };
@@ -397,7 +454,17 @@ export default function App() {
         setCustomColor(COLOR_OPTIONS[0].value);
         setCustomImage(null);
         setCustomShowName(true);
+        setCustomPanelSockets([]);
+        setIsPanelDesignerOpen(false);
         setEditingModuleId(null);
+    };
+
+    const openCustomPanelDesigner = () => {
+        if (customType !== 'panel') {
+            setCustomType('panel');
+            setCustomPanelSockets([]);
+        }
+        setIsPanelDesignerOpen(true);
     };
 
     const createOrUpdateCustomModule = () => {
@@ -412,6 +479,7 @@ export default function App() {
                 color: customColor,
                 image: customImage || undefined,
                 showName: customShowName,
+                panelSockets: customType === 'panel' ? customPanelSockets : undefined,
             };
 
             const updatedLibrary = customLibrary.map((mod) =>
@@ -421,16 +489,26 @@ export default function App() {
 
             // Update instances in rack
             const updatedRackSlots = rackSlots.map((slot) => {
+                let updatedSlot = slot;
                 if (slot.module && slot.module.id === editingModuleId) {
-                    return {
-                        ...slot,
+                    updatedSlot = {
+                        ...updatedSlot,
                         module: {
                             ...slot.module,
                             ...updatedModuleData,
                         },
                     };
                 }
-                return slot;
+                if (slot.rearModule && slot.rearModule.id === editingModuleId) {
+                    updatedSlot = {
+                        ...updatedSlot,
+                        rearModule: {
+                            ...slot.rearModule,
+                            ...updatedModuleData,
+                        },
+                    };
+                }
+                return updatedSlot;
             });
             setRackSlots(updatedRackSlots);
         } else {
@@ -443,6 +521,7 @@ export default function App() {
                 color: customColor,
                 image: customImage || undefined,
                 showName: customShowName,
+                panelSockets: customType === 'panel' ? customPanelSockets : undefined,
             };
             setCustomLibrary([...customLibrary, newMod]);
         }
@@ -461,9 +540,153 @@ export default function App() {
         }
     };
 
-    const clearRack = () => {
-        if (confirm('Clear entire rack layout?')) {
+    const clearCurrentView = () => {
+        const view: RackView = isRearView ? 'rear' : 'front';
+        if (confirm(`Clear all units from the ${view} view?`)) {
+            setRackSlots((slots) => slots.map((slot) => clearSlotView(slot, view)));
+        }
+    };
+
+    const clearBothViews = () => {
+        if (confirm('Clear all units from both rack views?')) {
             initializeRack(rackSettings.heightU);
+        }
+    };
+
+    const saveRackConfiguration = () => {
+        const configuration = {
+            format: 'rack-planner',
+            version: 1,
+            rackSettings,
+            rackSlots,
+            customLibrary,
+        };
+        const blob = new Blob([JSON.stringify(configuration, null, 2)], {
+            type: 'application/json',
+        });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        const date = new Date().toISOString().slice(0, 10);
+        link.href = url;
+        link.download = `rack-plan-${date}.json`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+    };
+
+    const openRackConfiguration = (event: React.ChangeEvent<HTMLInputElement>) => {
+        const file = event.target.files?.[0];
+        if (!file) return;
+
+        const reader = new FileReader();
+        reader.onload = () => {
+            try {
+                const configuration = JSON.parse(String(reader.result));
+                if (
+                    configuration.format !== 'rack-planner' ||
+                    configuration.version !== 1 ||
+                    !configuration.rackSettings ||
+                    !Array.isArray(configuration.rackSlots) ||
+                    !Array.isArray(configuration.customLibrary)
+                ) {
+                    throw new Error('Unsupported rack configuration');
+                }
+
+                const savedHeight = configuration.rackSettings.heightU;
+                const savedWidth = configuration.rackSettings.widthStandard;
+                if (
+                    !Number.isInteger(savedHeight) ||
+                    savedHeight < 4 ||
+                    savedHeight > 52 ||
+                    (savedWidth !== '19inch' && savedWidth !== '10inch')
+                ) {
+                    throw new Error('Invalid rack settings');
+                }
+
+                setRackSettings(configuration.rackSettings);
+                setRackSlots(configuration.rackSlots);
+                setCustomLibrary(configuration.customLibrary);
+            } catch (error) {
+                console.error('Failed to open rack configuration', error);
+                alert('Could not open this rack configuration. Please select a valid Rack Planner JSON file.');
+            } finally {
+                event.target.value = '';
+            }
+        };
+        reader.readAsText(file);
+    };
+
+    const getRackExportDataUrl = async () => {
+        if (!rackExportRef.current) {
+            throw new Error('Rack view is not available');
+        }
+
+        return toPng(rackExportRef.current, {
+            cacheBust: true,
+            pixelRatio: 2,
+            backgroundColor: isDarkMode ? '#0d1117' : '#e5e7eb',
+            width: rackExportRef.current.scrollWidth,
+            height: rackExportRef.current.scrollHeight,
+            style: {
+                transform: 'none',
+                transformOrigin: 'top left',
+            },
+        });
+    };
+
+    const exportRackPng = async () => {
+        try {
+            const dataUrl = await getRackExportDataUrl();
+            const link = document.createElement('a');
+            link.href = dataUrl;
+            link.download = 'rack-view.png';
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+        } catch (error) {
+            console.error('Failed to export rack PNG', error);
+            alert('Could not export the rack as PNG.');
+        }
+    };
+
+    const exportRackPdf = async () => {
+        try {
+            const dataUrl = await getRackExportDataUrl();
+            const { jsPDF } = await import('jspdf');
+            const element = rackExportRef.current!;
+            const imageWidth = element.scrollWidth;
+            const imageHeight = element.scrollHeight;
+            const landscape = imageWidth > imageHeight;
+            const pdf = new jsPDF({
+                orientation: landscape ? 'landscape' : 'portrait',
+                unit: 'mm',
+                format: 'a4',
+            });
+            const pageWidth = pdf.internal.pageSize.getWidth();
+            const pageHeight = pdf.internal.pageSize.getHeight();
+            const margin = 10;
+            const availableWidth = pageWidth - margin * 2;
+            const availableHeight = pageHeight - margin * 2;
+            const scaleFactor = Math.min(
+                availableWidth / imageWidth,
+                availableHeight / imageHeight
+            );
+
+            const width = imageWidth * scaleFactor;
+            const height = imageHeight * scaleFactor;
+            pdf.addImage(
+                dataUrl,
+                'PNG',
+                (pageWidth - width) / 2,
+                (pageHeight - height) / 2,
+                width,
+                height
+            );
+            pdf.save('rack-view.pdf');
+        } catch (error) {
+            console.error('Failed to export rack PDF', error);
+            alert('Could not export the rack as PDF.');
         }
     };
 
@@ -480,6 +703,7 @@ export default function App() {
             'network',
             'power',
             'accessory',
+            'panel',
             'generic',
         ];
 
@@ -554,6 +778,50 @@ export default function App() {
 
                     <div className="flex items-center gap-2">
                         <button
+                            onClick={() => setIsRearView((isRearView) => !isRearView)}
+                            className="flex items-center gap-1 rounded px-2 py-1 text-xs hover:bg-gray-200 dark:hover:bg-gray-800"
+                            aria-pressed={isRearView}
+                            title={isRearView ? 'Switch to front view' : 'Switch to rear view'}
+                        >
+                            <ArrowLeftRight size={16} />
+                            {isRearView ? 'Front view' : 'Rear view'}
+                        </button>
+                        <button
+                            onClick={saveRackConfiguration}
+                            className="p-2 rounded-full hover:bg-gray-200 dark:hover:bg-gray-800"
+                            title="Save rack configuration"
+                        >
+                            <Download size={18} />
+                        </button>
+                        <button
+                            onClick={() => configInputRef.current?.click()}
+                            className="p-2 rounded-full hover:bg-gray-200 dark:hover:bg-gray-800"
+                            title="Open rack configuration"
+                        >
+                            <FolderOpen size={18} />
+                        </button>
+                        <input
+                            ref={configInputRef}
+                            type="file"
+                            accept=".json,application/json"
+                            onChange={openRackConfiguration}
+                            className="hidden"
+                        />
+                        <button
+                            onClick={exportRackPng}
+                            className="p-2 rounded-full hover:bg-gray-200 dark:hover:bg-gray-800"
+                            title="Export rack as PNG"
+                        >
+                            <Image size={18} />
+                        </button>
+                        <button
+                            onClick={exportRackPdf}
+                            className="p-2 rounded-full hover:bg-gray-200 dark:hover:bg-gray-800"
+                            title="Export rack as PDF"
+                        >
+                            <FileText size={18} />
+                        </button>
+                        <button
                             onClick={() => setAreAnimationsEnabled(!areAnimationsEnabled)}
                             className={`p-2 rounded-full hover:bg-gray-200 dark:hover:bg-gray-800 transition-colors ${areAnimationsEnabled ? 'text-green-500' : 'text-gray-400'}`}
                             title={
@@ -581,6 +849,7 @@ export default function App() {
                         {/* The Rack */}
 
                         <div
+                            ref={rackExportRef}
                             className="flex flex-col relative transition-all duration-500 ease-in-out shrink-0"
                             style={{
                                 width:
@@ -665,12 +934,58 @@ export default function App() {
                                 </div>
 
                                 {rackSlots.map((slot, index) => {
-                                    const isOccupied = slot.moduleId !== null;
+                                    const otherView: RackView = isRearView ? 'front' : 'rear';
+                                    const module = getSlotModule(slot, otherView);
+                                    const previousModuleId =
+                                        index > 0
+                                            ? getSlotModuleId(rackSlots[index - 1], otherView)
+                                            : null;
+
+                                    if (
+                                        !module ||
+                                        previousModuleId === getSlotModuleId(slot, otherView)
+                                    ) {
+                                        return null;
+                                    }
+
+                                    return (
+                                        <div
+                                            key={`ghost-${index}`}
+                                            aria-hidden="true"
+                                            className="pointer-events-none absolute inset-x-0 z-0"
+                                            style={{
+                                                top: index * (U_PIXELS / 2),
+                                                height: module.uSize * U_PIXELS,
+                                            }}
+                                        >
+                                            <div className="absolute inset-0 m-px opacity-30 grayscale">
+                                                <ModuleFace
+                                                    module={module}
+                                                    rackWidth={rackSettings.widthStandard}
+                                                    isPowered={false}
+                                                    face="rear"
+                                                />
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+
+                                {rackSlots.map((slot, index) => {
+                                    const view: RackView = isRearView ? 'rear' : 'front';
+                                    const moduleId = getSlotModuleId(slot, view);
+                                    const module = getSlotModule(slot, view);
+                                    const isOccupied = moduleId !== null;
                                     const prevSlot = index > 0 ? rackSlots[index - 1] : null;
                                     const nextSlot = index < rackSlots.length - 1 ? rackSlots[index + 1] : null;
+                                    const prevModuleId = prevSlot
+                                        ? getSlotModuleId(prevSlot, view)
+                                        : null;
+                                    const nextModuleId = nextSlot
+                                        ? getSlotModuleId(nextSlot, view)
+                                        : null;
 
                                     // Module Logic
-                                    const isModuleStart = isOccupied && prevSlot?.moduleId !== slot.moduleId;
+                                    const isModuleStart = isOccupied && prevModuleId !== moduleId;
 
                                     // 0.5U / Split Logic
                                     const isEvenIndex = index % 2 === 0; // Top of a U
@@ -685,7 +1000,7 @@ export default function App() {
 
                                     if (isOccupied) {
                                         if (isModuleStart) {
-                                            renderedHeight = (slot.module?.uSize || 1) * U_PIXELS;
+                                            renderedHeight = (module?.uSize || 1) * U_PIXELS;
                                         } else {
                                             shouldRender = false; // Module parts are hidden/handled by start
                                         }
@@ -693,7 +1008,7 @@ export default function App() {
                                         // Empty Slot Logic
                                         if (isEvenIndex) {
                                             // Top Slot
-                                            const nextOccupied = nextSlot?.moduleId !== null;
+                                            const nextOccupied = nextModuleId !== null;
                                             if (!nextOccupied) {
                                                 // Both Top and Bottom are empty -> Merge
                                                 renderedHeight = U_PIXELS; // 1U
@@ -704,7 +1019,7 @@ export default function App() {
                                             }
                                         } else {
                                             // Bottom Slot (Odd)
-                                            const prevOccupied = prevSlot?.moduleId !== null;
+                                            const prevOccupied = prevModuleId !== null;
                                             if (!prevOccupied) {
                                                 // Top was empty, so it handled this slot in a merge -> Skip
                                                 shouldRender = false;
@@ -785,7 +1100,7 @@ export default function App() {
                                             key={index}
                                             onDragOver={(e) => handleDragOver(e, index)}
                                             onDrop={(e) => handleDrop(e, index)}
-                                            className="relative flex w-full transition-colors"
+                                            className="relative z-[1] flex w-full transition-colors"
                                             // Use renderedHeight. 
                                             // NOTE: Module Start slot calculates full height.
                                             style={{ height: renderedHeight, minHeight: renderedHeight }}
@@ -810,21 +1125,22 @@ export default function App() {
                                                 )}
 
                                                 {/* Occupied Module */}
-                                                {isModuleStart && slot.module && (
+                                                {isModuleStart && module && (
                                                     <div
                                                         draggable="true"
                                                         onDragStart={(e) =>
-                                                            handleDragStart(e, slot.module!, index)
+                                                            handleDragStart(e, module, index)
                                                         }
                                                         className="absolute inset-x-0 inset-y-0 m-px z-10 cursor-grab active:cursor-grabbing shadow-sm group-hover:shadow-lg transition-all"
                                                     >
                                                         <div className="relative w-full h-full">
                                                             <ModuleFace
-                                                                module={slot.module}
+                                                                module={module}
                                                                 rackWidth={
                                                                     rackSettings.widthStandard
                                                                 }
                                                                 isPowered={areAnimationsEnabled}
+                                                                face="front"
                                                             />
 
                                                             {/* Hover Overlay Actions */}
@@ -835,36 +1151,24 @@ export default function App() {
                                                                         className="text-gray-400"
                                                                     />
                                                                     <span className="font-semibold">
-                                                                        {slot.module.name}
+                                                                        {module.name}
                                                                     </span>
                                                                     <span className="text-gray-400 border-l border-gray-600 pl-2 ml-1">
-                                                                        {slot.module.uSize}U
+                                                                        {module.uSize}U
                                                                     </span>
                                                                     <button
                                                                         onClick={() => {
                                                                             const newSlots = [
                                                                                 ...rackSlots,
                                                                             ];
-                                                                            const idToDelete =
-                                                                                slot.moduleId;
+                                                                            const idToDelete = moduleId;
                                                                             for (
                                                                                 let i = 0;
                                                                                 i < newSlots.length;
                                                                                 i++
                                                                             ) {
-                                                                                if (
-                                                                                    newSlots[i]
-                                                                                        .moduleId ===
-                                                                                    idToDelete
-                                                                                ) {
-                                                                                    newSlots[i] = {
-                                                                                        ...newSlots[
-                                                                                        i
-                                                                                        ],
-                                                                                        moduleId:
-                                                                                            null,
-                                                                                        module: undefined,
-                                                                                    };
+                                                                                if (getSlotModuleId(newSlots[i], view) === idToDelete) {
+                                                                                    newSlots[i] = clearSlotView(newSlots[i], view);
                                                                                 }
                                                                             }
                                                                             setRackSlots(newSlots);
@@ -986,7 +1290,7 @@ export default function App() {
                                                                 >
                                                                     <ModuleFace
                                                                         module={module}
-                                                                        rackWidth="10inch"
+                                                                        rackWidth={rackSettings.widthStandard}
                                                                         isPowered={false}
                                                                     />
                                                                 </div>
@@ -1054,6 +1358,18 @@ export default function App() {
                         {/* Custom Creator View */}
                         {libraryTab === 'custom' && (
                             <div className="flex-1 overflow-y-auto p-4 space-y-5">
+                                <button
+                                    type="button"
+                                    onClick={openCustomPanelDesigner}
+                                    className="w-full rounded border border-indigo-500 px-3 py-2 text-sm font-semibold text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-950/30"
+                                >
+                                    Custom Panel Designer
+                                </button>
+                                <p className="text-xs text-gray-500">
+                                    For a custom panel, choose Custom Panel under Type. Its width
+                                    follows the rack; set its height above and configure sockets
+                                    with the designer button.
+                                </p>
                                 <div className="space-y-1">
                                     <label className="text-xs font-medium text-gray-500">
                                         Item Name
@@ -1087,7 +1403,7 @@ export default function App() {
                                             onChange={(e) => setCustomU(Number(e.target.value))}
                                             className="w-full bg-gray-100 dark:bg-gray-800 border-none rounded p-2 text-sm"
                                         >
-                                            {[0.5, 1, 2, 3, 4, 5, 6, 8, 10].map((u) => (
+                                            {MODULE_HEIGHT_OPTIONS.map((u) => (
                                                 <option key={u} value={u}>
                                                     {u}U
                                                 </option>
@@ -1100,20 +1416,38 @@ export default function App() {
                                         </label>
                                         <select
                                             value={customType}
-                                            onChange={(e) =>
-                                                setCustomType(e.target.value as ModuleType)
-                                            }
+                                            onChange={(e) => {
+                                                const type = e.target.value as ModuleType;
+                                                setCustomType(type);
+                                            }}
                                             className="w-full bg-gray-100 dark:bg-gray-800 border-none rounded p-2 text-sm"
                                         >
                                             <option value="generic">Generic</option>
                                             <option value="server">Server</option>
-                                            <option value="networking">Networking</option>
+                                            <option value="network">Networking</option>
                                             <option value="storage">Storage</option>
                                             <option value="power">Power</option>
                                             <option value="accessory">Accessory</option>
+                                            <option value="panel">Custom Panel</option>
                                         </select>
                                     </div>
                                 </div>
+
+                                {customType === 'panel' && (
+                                    <div className="rounded border border-gray-200 p-3 dark:border-gray-800">
+                                        <p className="text-xs text-gray-500">
+                                            {PANEL_SOCKET_TEMPLATES.filter(
+                                                (template) =>
+                                                    customPanelSocketQuantities[template.type] > 0
+                                            )
+                                                .map(
+                                                    (template) =>
+                                                    `${template.label}: ${customPanelSocketQuantities[template.type]}`
+                                                )
+                                                .join(' · ') || 'No sockets placed'}
+                                        </p>
+                                    </div>
+                                )}
 
                                 <div className="space-y-1">
                                     <label className="text-xs font-medium text-gray-500">
@@ -1137,7 +1471,7 @@ export default function App() {
                                     </div>
                                 </div>
 
-                                <div className="space-y-2">
+                                {customType !== 'panel' && <div className="space-y-2">
                                     <label className="text-xs font-medium text-gray-500">
                                         Faceplate Image
                                     </label>
@@ -1168,18 +1502,18 @@ export default function App() {
                                     <p className="text-[10px] text-gray-500">
                                         Image will be cropped to fit the U-size aspect ratio.
                                     </p>
-                                </div>
+                                </div>}
 
                                 <div className="flex gap-2">
-                                    {editingModuleId && (
-                                        <button
-                                            onClick={cancelEdit}
-                                            className="flex-1 py-2 bg-gray-200 hover:bg-gray-300 dark:bg-gray-800 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300 rounded-md text-sm font-semibold shadow-sm transition-colors"
-                                        >
-                                            Cancel
-                                        </button>
-                                    )}
                                     <button
+                                        type="button"
+                                        onClick={cancelEdit}
+                                        className="flex-1 py-2 bg-gray-200 hover:bg-gray-300 dark:bg-gray-800 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300 rounded-md text-sm font-semibold shadow-sm transition-colors"
+                                    >
+                                        {editingModuleId ? 'Cancel' : 'Clear Form'}
+                                    </button>
+                                    <button
+                                        type="button"
                                         onClick={createOrUpdateCustomModule}
                                         disabled={!customName}
                                         className="flex-1 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-md text-sm font-semibold shadow-sm transition-colors"
@@ -1191,16 +1525,35 @@ export default function App() {
                         )}
 
                         <div className="p-3 border-t border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-black/20">
-                            <button
-                                onClick={clearRack}
-                                className="flex items-center justify-center gap-2 w-full py-1.5 text-red-500 hover:bg-red-500/10 rounded text-xs font-medium transition-colors"
-                            >
-                                <Trash2 size={12} /> Clear Rack
-                            </button>
+                            <div className="grid grid-cols-2 gap-2">
+                                <button
+                                    onClick={clearCurrentView}
+                                    className="flex items-center justify-center gap-1 py-1.5 text-red-500 hover:bg-red-500/10 rounded text-xs font-medium transition-colors"
+                                >
+                                    <Trash2 size={12} /> Clear Current View
+                                </button>
+                                <button
+                                    onClick={clearBothViews}
+                                    className="flex items-center justify-center gap-1 py-1.5 text-red-500 hover:bg-red-500/10 rounded text-xs font-medium transition-colors"
+                                >
+                                    <Trash2 size={12} /> Clear Both Views
+                                </button>
+                            </div>
                         </div>
                     </aside>
                 </main>
             </div>
+            {isPanelDesignerOpen && (
+                <CustomPanelDesigner
+                    panelName={customName}
+                    rackWidth={rackSettings.widthStandard}
+                    heightU={customU}
+                    onHeightChange={setCustomU}
+                    sockets={customPanelSockets}
+                    onChange={setCustomPanelSockets}
+                    onClose={() => setIsPanelDesignerOpen(false)}
+                />
+            )}
         </div>
     );
 }

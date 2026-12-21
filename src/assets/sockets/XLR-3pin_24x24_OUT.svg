@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="60mm" height="60mm" viewBox="0 0 170.079 170.079">
+  <defs>
+    <linearGradient id="linear-gradient-1" x1="5.669" y1="5.669" x2="5.669" y2="164.409" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#50565b"/>
+      <stop offset="0.45" stop-color="#202428"/>
+      <stop offset="1" stop-color="#090b0d"/>
+    </linearGradient>
+  </defs>
+  <title>XLR 3-pin female - OUT</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <g>
+      <path d="M28.346 5.669 L141.732 5.669 C154.257 5.669 164.409 15.822 164.409 28.346 L164.409 141.732 C164.409 154.257 154.257 164.409 141.732 164.409 L28.346 164.409 C15.822 164.409 5.669 154.257 5.669 141.732 L5.669 28.346 C5.669 15.822 15.822 5.669 28.346 5.669 Z" fill="url(#linear-gradient-1)" stroke="#080a0c" stroke-width="3.402" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M31.181 14.173 L138.898 14.173 C148.291 14.173 155.906 21.788 155.906 31.181 L155.906 138.898 C155.906 148.291 148.291 155.906 138.898 155.906 L31.181 155.906 C21.788 155.906 14.173 148.291 14.173 138.898 L14.173 31.181 C14.173 21.788 21.788 14.173 31.181 14.173 Z" fill="#30363b" stroke="#737a80" stroke-width="1.843" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M34.016 19.843 L136.063 19.843 C143.891 19.843 150.236 26.188 150.236 34.016 L150.236 136.063 C150.236 143.891 143.891 150.236 136.063 150.236 L34.016 150.236 C26.188 150.236 19.843 143.891 19.843 136.063 L19.843 34.016 C19.843 26.188 26.188 19.843 34.016 19.843 Z" fill="none" stroke="#111518" stroke-width="2.268" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <circle cx="85.039" cy="85.039" r="53.858" fill="#202328" stroke="#111111" stroke-width="3.969" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="85.039" cy="85.039" r="47.622" fill="#44484d" stroke="#999999" stroke-width="1.843" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="85.039" cy="85.039" r="39.685" fill="#101112" stroke="#111111" stroke-width="2.268" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="76.535" y="34.016" width="17.008" height="11.338" fill="#111111" stroke="#777777" stroke-width="1.417" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="85.039" cy="104.882" r="5.953" fill="#080a0c" stroke="#aaaaaa" stroke-width="1.276" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="68.031" cy="73.701" r="5.953" fill="#080a0c" stroke="#aaaaaa" stroke-width="1.276" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="102.047" cy="73.701" r="5.953" fill="#080a0c" stroke="#aaaaaa" stroke-width="1.276" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="36.85" cy="45.354" r="5.102" fill="#b8b8b8" stroke="#333333" stroke-width="1.984" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M34.299 45.354 L39.402 45.354 M36.85 42.803 L36.85 47.906" fill="none" stroke="#555555" stroke-width="1.276" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="133.228" cy="124.724" r="5.102" fill="#b8b8b8" stroke="#333333" stroke-width="1.984" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M130.677 124.724 L135.78 124.724 M133.228 122.173 L133.228 127.276" fill="none" stroke="#555555" stroke-width="1.276" stroke-linecap="round" stroke-linejoin="round"/>
+    <g>
+      <rect x="0" y="0" width="170.079" height="22.846" fill="#000000"/>
+      <rect x="48.208" y="147.232" width="73.662" height="22.847" fill="#000000"/>
+      <text transform="matrix(1 0 0 1 85.039 16.815)" x="0" y="0" xml:space="preserve" font-family="&apos;Source Sans 3&apos;, sans-serif" font-size="16" font-weight="bold" fill="#e6e6e6" text-anchor="middle"><tspan x="0" y="0">XLR</tspan></text>
+      <text transform="matrix(1 0 0 1 85.039 164.048)" x="0" y="0" xml:space="preserve" font-family="&apos;Source Sans 3&apos;, sans-serif" font-size="16" font-weight="bold" fill="#e6e6e6" text-anchor="middle"><tspan x="0" y="0">OUT</tspan></text>
+    </g>
+  </g>
+</svg>
