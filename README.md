@@ -5,21 +5,20 @@ I will update sockets and parts library, in case some one want to help, fill fre
 
 # My changes/improvements. One important thing - this is vibe codding. But it works
  - **Rear/Front View** with clearer translucent outlines for parts mounted on the opposite face
- - **Side View** with front-mounted parts on the left, rear-mounted parts on the right, depth overlaps highlighted, and out-of-rack depth shown in red
- - **Save/restore project**
- - **Export as pdf/png**
- - **Edit mounted part or panel name, depth, and color** without changing its library entry
- - **Custom panel designer** you can place various sockets on panel - powercon/xlr/ethercon etc.(i will update this list) You can batch add sockets
  - **Rack and part depths** in millimeters, including editable built-in part depths and live rack-depth updates
+ - **Side View** with front-mounted parts on the left, rear-mounted parts on the right, depth overlaps highlighted, and out-of-rack depth shown in red
  - **Front/rear depth warnings** show overlap amounts and opposing parts or panels, and label both active- and opposite-side parts that extend beyond rack depth
+ - **Edit mounted part or panel name, depth, and color** without changing its library entry
  - **Move opposite-side parts** by holding Shift while dragging them in front/rear views
  - **Rearrange a full rack** by dragging a mounted part into occupied space; the planner reflows other mounted parts when a valid layout exists. Drops near the bottom snap to the lowest fitting slot, and an infeasible half-slot within a multi-unit part moves to the nearest feasible half
- - **Import/export custom parts and the complete user library** as JSON
-![alt text](panel_designer2.png)
-![alt text](panels_search.png)
+ - **Import/export custom parts and the complete user library** (WIP)
+ - **Save/restore project** (WIP)
+ - **Export as pdf/png**
+ - **Custom panel designer** [Screenshot](panel_designer2.png) you can place various sockets on panel - powercon/xlr/ethercon etc.(i will update this list) You can batch add sockets 
 
  # Plans
- - **Wiring**
+ - **Wiring/Patch**
+ - **Reports** for patch/wiring, for custon panels
 
 ---
 ---
