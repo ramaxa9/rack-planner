@@ -90,10 +90,6 @@ Runs a local server to preview the production build. This is useful for testing 
 
 ## Docker
 
-You can run the application using Docker, either by building it locally or pulling the pre-built image.
-
-### Quick Start (Pre-built Image)
-
 If you just want to run the application without downloading the source code, you can pull the image from [Docker Hub](https://hub.docker.com/r/ramaxa9/rack-planner):
 
 1.  Make sure you have Docker installed.
@@ -107,11 +103,15 @@ If you just want to run the application without downloading the source code, you
 
 3.  Access the application at [http://localhost:1019](http://localhost:1019).
 
-### Running Locally (From Source)
+### Docker compoose
 
 If you have cloned the repository and want to build the Docker image yourself:
 
-1.  Make sure you have Docker installed and running.
+1.  Clone repository
+    ```bash
+    git clone https://github.com/ramaxa9/rack-planner.git
+    cd rack-planer/
+    ```
 2.  Run the following command:
 
     ```bash
