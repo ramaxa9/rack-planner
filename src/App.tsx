@@ -91,6 +91,23 @@ export default function App() {
     const [isRearView, setIsRearView] = useState(false);
     const [draggedItem, setDraggedItem] = useState<{ module: RackModule; originalIndex?: number } | null>(null);
     const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+    const [isReplaceModifierActive, setIsReplaceModifierActive] = useState(false);
+    const replaceModifierRef = useRef(false);
+    const [isCopyModifierActive, setIsCopyModifierActive] = useState(false);
+    const copyModifierRef = useRef(false);
+    const pointerDragRef = useRef<{
+        pointerId: number;
+        startX: number;
+        startY: number;
+        module: RackModule;
+        originalIndex?: number;
+        started: boolean;
+    } | null>(null);
+    const [dragPointerPosition, setDragPointerPosition] = useState<{
+        x: number;
+        y: number;
+    } | null>(null);
+    const [isPointerDragging, setIsPointerDragging] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
     const [libraryTab, setLibraryTab] = useState<'catalog' | 'custom'>('catalog');
     const [editingModuleId, setEditingModuleId] = useState<string | null>(null);
@@ -103,6 +120,36 @@ export default function App() {
     const [customPanelSockets, setCustomPanelSockets] = useState<PanelSocket[]>([]);
     const [isPanelDesignerOpen, setIsPanelDesignerOpen] = useState(false);
     const customPanelSocketQuantities = getPanelSocketQuantities(customPanelSockets);
+
+    const updateReplaceModifier = (isActive: boolean) => {
+        replaceModifierRef.current = isActive;
+        setIsReplaceModifierActive(isActive);
+    };
+
+    const updateCopyModifier = (isActive: boolean) => {
+        copyModifierRef.current = isActive;
+        setIsCopyModifierActive(isActive);
+    };
+
+    useEffect(() => {
+        const handleModifierKey = (event: KeyboardEvent) => {
+            if (event.key !== 'Alt' && event.key !== 'Control') return;
+            if (pointerDragRef.current) event.preventDefault();
+
+            if (event.key === 'Alt') {
+                updateReplaceModifier(event.type === 'keydown');
+            } else {
+                updateCopyModifier(event.type === 'keydown');
+            }
+        };
+
+        document.addEventListener('keydown', handleModifierKey, true);
+        document.addEventListener('keyup', handleModifierKey, true);
+        return () => {
+            document.removeEventListener('keydown', handleModifierKey, true);
+            document.removeEventListener('keyup', handleModifierKey, true);
+        };
+    }, []);
 
     useEffect(() => {
         if (isDarkMode) {
@@ -261,17 +308,40 @@ export default function App() {
             // Shrinking: Remove from TOP
             const slotsToRemoveCount = currentSlots - targetSlots;
             const slotsToRemove = rackSlots.slice(0, slotsToRemoveCount);
+            const frontModuleIdsToRemove = new Set(
+                slotsToRemove
+                    .map((slot) => slot.moduleId)
+                    .filter((moduleId): moduleId is string => moduleId !== null)
+            );
+            const rearModuleIdsToRemove = new Set(
+                slotsToRemove
+                    .map((slot) => slot.rearModuleId)
+                    .filter((moduleId): moduleId is string => moduleId != null)
+            );
 
             // Safety check
-            const hasModules = slotsToRemove.some(
-                (slot) => slot.moduleId !== null || slot.rearModuleId != null
-            );
+            const hasModules = frontModuleIdsToRemove.size > 0 || rearModuleIdsToRemove.size > 0;
             if (hasModules) {
                 if (!confirm(`Reducing size will remove modules in the top ${slotsToRemoveCount / 2}U. Continue?`)) {
                     return; // Abort
                 }
             }
-            updatedSlots = rackSlots.slice(slotsToRemoveCount);
+            updatedSlots = rackSlots.slice(slotsToRemoveCount).map((slot) => {
+                let updatedSlot = slot;
+                if (
+                    slot.moduleId !== null &&
+                    frontModuleIdsToRemove.has(slot.moduleId)
+                ) {
+                    updatedSlot = clearSlotView(updatedSlot, 'front');
+                }
+                if (
+                    slot.rearModuleId != null &&
+                    rearModuleIdsToRemove.has(slot.rearModuleId)
+                ) {
+                    updatedSlot = clearSlotView(updatedSlot, 'rear');
+                }
+                return updatedSlot;
+            });
         }
 
         setRackSettings((prev) => ({ ...prev, heightU: newHeight }));
@@ -280,146 +350,353 @@ export default function App() {
 
     // --- Drag and Drop Handlers ---
 
-    // Helper: Check if a module can be dropped at targetIndex
-    const checkCanDrop = (
+    const getDropPlan = (
         targetIndex: number,
-        moduleUSize: number,
-        originalIndex?: number
-    ): boolean => {
-        // Enforce 1U alignment for modules >= 1U
-        // 0.5U modules can be placed anywhere (Odd or Even)
-        if (moduleUSize >= 1 && targetIndex % 2 !== 0) return false;
-
-        // Collision Check (calculate needed first)
-        const slotsNeeded = moduleUSize * 2; // Resolution 0.5U
-
-        // Boundary Check: If bottom of module goes beyond rack bottom
-        if (targetIndex + slotsNeeded > rackSlots.length) {
-            return false;
-        }
-
-        let originalModuleId: string | null = null;
-        if (originalIndex !== undefined && rackSlots[originalIndex]) {
-            originalModuleId = getSlotModuleId(
-                rackSlots[originalIndex],
-                isRearView ? 'rear' : 'front'
-            );
-        }
-
-        for (let i = 0; i < slotsNeeded; i++) {
-            const slotIndex = targetIndex + i;
-            if (slotIndex >= rackSlots.length) return false;
-
-            const slot = rackSlots[slotIndex];
-            const occupiedModuleId = getSlotModuleId(slot, isRearView ? 'rear' : 'front');
-            if (occupiedModuleId !== null) {
-                // If it's occupied, check if it's the module we are currently moving
-                if (originalModuleId && occupiedModuleId === originalModuleId) {
-                    continue; // Same module, safe.
-                }
-                return false; // Collision with another module
-            }
-        }
-        return true;
-    };
-
-    const handleDragStart = (e: React.DragEvent, module: RackModule, originalIndex?: number) => {
-        setDraggedItem({ module, originalIndex });
-        e.dataTransfer.effectAllowed = 'move';
-    };
-
-    const handleDragOver = (e: React.DragEvent, index: number) => {
-        e.preventDefault();
-        e.dataTransfer.dropEffect = 'move';
-
-        if (!draggedItem) return;
-
-        let targetIndex = index;
-        const uSize = draggedItem.module.uSize;
-
-        // Custom Logic based on U size
-        if (uSize === 0.5) {
-            // 0.5U Logic: Precise targeting for split slots
-            // If over a merged empty 1U slot (Even index, next is empty), check sub-position
-            if (index % 2 === 0) {
-                const nextSlot = rackSlots[index + 1];
-                if (
-                    nextSlot &&
-                    getSlotModuleId(rackSlots[index], isRearView ? 'rear' : 'front') === null &&
-                    getSlotModuleId(nextSlot, isRearView ? 'rear' : 'front') === null
-                ) {
-                    // This is a merged empty 1U slot. Check cursor position.
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const offsetY = e.clientY - rect.top;
-                    // If in bottom half
-                    if (offsetY > rect.height / 2) {
-                        targetIndex = index + 1;
-                    }
-                }
-            }
-        } else {
-            // Whole Unit Logic: Snap to even/top alignment
-            // If hovering over an Odd (Bottom) slot of a U, align to the Even (Top) slot above it
-            if (index % 2 !== 0) {
-                targetIndex = index - 1;
-            }
-        }
-
-        setDragOverIndex(targetIndex);
-    };
-
-    const handleDrop = (e: React.DragEvent, eventIndex: number) => {
-        e.preventDefault();
-
-        // Prefer the calculated dragOverIndex for consistency with visual feedback
-        const targetIndex = dragOverIndex !== null ? dragOverIndex : eventIndex;
-
-        setDragOverIndex(null);
-
-        if (!draggedItem) return;
-
-        const { module, originalIndex } = draggedItem;
+        module: RackModule,
+        originalIndex: number | undefined,
+        incomingModuleId: string,
+        view: RackView,
+        replaceOverlapping = false,
+        preserveModuleId?: string
+    ): RackSlot[] | null => {
         const slotsNeeded = module.uSize * 2;
+        if (
+            !Number.isInteger(slotsNeeded) ||
+            targetIndex < 0 ||
+            (module.uSize >= 1 && targetIndex % 2 !== 0) ||
+            targetIndex + slotsNeeded > rackSlots.length
+        ) {
+            return null;
+        }
 
-        if (!checkCanDrop(targetIndex, module.uSize, draggedItem?.originalIndex)) {
-            // Visual feedback is shown during drag, but if they drop anyway, we just cancel.
-            setDraggedItem(null);
+        const sourceSlot = originalIndex === undefined ? undefined : rackSlots[originalIndex];
+        const sourceModuleId = sourceSlot ? getSlotModuleId(sourceSlot, view) : null;
+        const sourceModule = sourceSlot ? getSlotModule(sourceSlot, view) : undefined;
+        const displacedModules = new Map<
+            string,
+            { module: RackModule; startIndex: number }
+        >();
+
+        for (let index = targetIndex; index < targetIndex + slotsNeeded; index++) {
+            const moduleId = getSlotModuleId(rackSlots[index], view);
+            if (moduleId !== null && moduleId === preserveModuleId) return null;
+            if (moduleId === null || moduleId === sourceModuleId || displacedModules.has(moduleId)) {
+                continue;
+            }
+
+            const startIndex = rackSlots.findIndex(
+                (slot) => getSlotModuleId(slot, view) === moduleId
+            );
+            const displacedModule = startIndex < 0 ? undefined : getSlotModule(rackSlots[startIndex], view);
+            if (!displacedModule) return null;
+            displacedModules.set(moduleId, { module: displacedModule, startIndex });
+        }
+
+        let plannedSlots = rackSlots.map((slot) => slot);
+        const moduleIdsToClear = new Set(displacedModules.keys());
+        if (sourceModuleId !== null) moduleIdsToClear.add(sourceModuleId);
+        plannedSlots = plannedSlots.map((slot) => {
+            const moduleId = getSlotModuleId(slot, view);
+            return moduleId !== null && moduleIdsToClear.has(moduleId)
+                ? clearSlotView(slot, view)
+                : slot;
+        });
+        const clearedSlots = plannedSlots;
+
+        const placeModule = (
+            slots: RackSlot[],
+            startIndex: number,
+            placedModuleId: string,
+            placedModule: RackModule
+        ) => {
+            for (let offset = 0; offset < placedModule.uSize * 2; offset++) {
+                slots[startIndex + offset] = setSlotView(
+                    slots[startIndex + offset],
+                    view,
+                    placedModuleId,
+                    placedModule
+                );
+            }
+        };
+
+        plannedSlots = clearedSlots.map((slot) => slot);
+        placeModule(plannedSlots, targetIndex, incomingModuleId, module);
+        if (replaceOverlapping || displacedModules.size === 0) return plannedSlots;
+
+        const modulesToRelocate = [...displacedModules.entries()]
+            .map(([id, displaced]) => ({ id, ...displaced }))
+            .sort((first, second) => first.startIndex - second.startIndex);
+
+        const sourceEndIndex =
+            originalIndex === undefined
+                ? undefined
+                : originalIndex + (sourceModule?.uSize ?? module.uSize) * 2;
+
+        const relocateModules = (reserveSource: boolean) => {
+            let slots = plannedSlots.map((slot) => slot);
+
+            for (const displaced of modulesToRelocate) {
+                const displacedSlots = displaced.module.uSize * 2;
+                const candidateStarts = Array.from(
+                    { length: slots.length - displacedSlots + 1 },
+                    (_, index) => index
+                )
+                    .filter(
+                        (startIndex) =>
+                            !(displaced.module.uSize >= 1 && startIndex % 2 !== 0) &&
+                            !(
+                                reserveSource &&
+                                originalIndex !== undefined &&
+                                sourceEndIndex !== undefined &&
+                                startIndex < sourceEndIndex &&
+                                startIndex + displacedSlots > originalIndex
+                            )
+                    )
+                    .sort(
+                        (first, second) => {
+                            const targetEnd = targetIndex + slotsNeeded;
+                            const firstIsAfterTarget = first >= targetEnd;
+                            const secondIsAfterTarget = second >= targetEnd;
+                            if (firstIsAfterTarget !== secondIsAfterTarget) {
+                                return firstIsAfterTarget ? -1 : 1;
+                            }
+
+                            return firstIsAfterTarget
+                                ? first - second
+                                : second - first;
+                        }
+                    );
+                const destination = candidateStarts.find((startIndex) =>
+                    slots
+                        .slice(startIndex, startIndex + displacedSlots)
+                        .every((slot) => getSlotModuleId(slot, view) === null)
+                );
+
+                if (destination === undefined) return null;
+                slots = slots.map((slot) => slot);
+                placeModule(slots, destination, displaced.id, displaced.module);
+            }
+
+            return slots;
+        };
+
+        const relocationPlan =
+            relocateModules(sourceEndIndex !== undefined) ?? relocateModules(false);
+        if (relocationPlan) return relocationPlan;
+
+        if (
+            originalIndex === undefined ||
+            sourceModuleId === null ||
+            !sourceModule ||
+            displacedModules.size !== 1
+        ) {
+            return null;
+        }
+
+        const [displacedId, displaced] = [...displacedModules.entries()][0];
+        const sourceSlots = sourceModule.uSize * 2;
+        const displacedSlots = displaced.module.uSize * 2;
+        const sourceEnd = originalIndex + sourceSlots;
+        const displacedEnd = displaced.startIndex + displacedSlots;
+        if (sourceEnd !== displaced.startIndex && displacedEnd !== originalIndex) {
+            return null;
+        }
+
+        const leftStart = Math.min(originalIndex, displaced.startIndex);
+        const firstModule =
+            originalIndex < displaced.startIndex
+                ? { id: sourceModuleId, module: sourceModule }
+                : { id: displacedId, module: displaced.module };
+        const secondModule =
+            originalIndex < displaced.startIndex
+                ? { id: displacedId, module: displaced.module }
+                : { id: sourceModuleId, module: sourceModule };
+        const swappedSlots = clearedSlots.map((slot) => slot);
+        placeModule(swappedSlots, leftStart, secondModule.id, secondModule.module);
+        placeModule(
+            swappedSlots,
+            leftStart + secondModule.module.uSize * 2,
+            firstModule.id,
+            firstModule.module
+        );
+        return swappedSlots;
+    };
+
+    const getDropTargetIndex = (
+        clientX: number,
+        clientY: number,
+        module: RackModule
+    ): number | null => {
+        const target = document.elementFromPoint(clientX, clientY);
+        const slotElement = target?.closest<HTMLElement>('[data-rack-slot-index]');
+        if (!slotElement) return null;
+
+        const index = Number(slotElement.dataset.rackSlotIndex);
+        const targetSlots = Number(slotElement.dataset.rackSlotCount);
+        if (
+            !Number.isInteger(index) ||
+            !rackSlots[index] ||
+            !Number.isInteger(targetSlots) ||
+            targetSlots < 1
+        ) {
+            return null;
+        }
+
+        const bounds = slotElement.getBoundingClientRect();
+        if (bounds.height <= 0) return null;
+
+        const baseIndex = module.uSize >= 1 && index % 2 !== 0 ? index - 1 : index;
+        const sourceSlots = module.uSize * 2;
+        const maxOffset = Math.max(0, targetSlots - sourceSlots);
+        const placementStep = module.uSize >= 1 ? 2 : 1;
+        const maxPlacementOffset =
+            module.uSize >= 1 ? Math.floor(maxOffset / 2) * 2 : maxOffset;
+        const placementCount = Math.floor(maxPlacementOffset / placementStep) + 1;
+        const position = Math.max(
+            0,
+            Math.min(1, (clientY - bounds.top) / bounds.height)
+        );
+        const placement = Math.min(
+            Math.floor(position * placementCount),
+            placementCount - 1
+        );
+
+        return baseIndex + placement * placementStep;
+    };
+
+    const commitDrop = (
+        targetIndex: number,
+        item: { module: RackModule; originalIndex?: number },
+        replaceOverlapping: boolean,
+        copyDraggedModule: boolean
+    ) => {
+        setDragOverIndex(null);
+        updateReplaceModifier(false);
+        updateCopyModifier(false);
+
+        const { module, originalIndex } = item;
+        const view: RackView = isRearView ? 'rear' : 'front';
+        const placementOriginalIndex = copyDraggedModule ? undefined : originalIndex;
+        const preserveModuleId =
+            copyDraggedModule && originalIndex !== undefined
+                ? getSlotModuleId(rackSlots[originalIndex], view) ?? undefined
+                : undefined;
+        const originalId =
+            placementOriginalIndex === undefined
+                ? null
+                : getSlotModuleId(rackSlots[placementOriginalIndex], view);
+        const instanceId = originalId ?? `${module.id}-${Date.now()}`;
+        const plannedSlots = getDropPlan(
+            targetIndex,
+            module,
+            placementOriginalIndex,
+            instanceId,
+            view,
+            replaceOverlapping,
+            preserveModuleId
+        );
+
+        if (!plannedSlots) {
+            alert(
+                replaceOverlapping
+                    ? 'This part does not fit at that rack position.'
+                    : copyDraggedModule
+                      ? 'There is not enough free rack space to copy this part. Hold Alt while dropping to replace overlapping parts.'
+                      : 'There is not enough free rack space to rearrange the overlapping parts. Hold Alt while dropping to replace them.'
+            );
             return;
         }
 
-        // Proceed to place item
-        const newSlots = [...rackSlots];
+        setRackSlots(plannedSlots);
+    };
 
-        // 1. Clear old position if moving
-        if (originalIndex !== undefined) {
-            const view = isRearView ? 'rear' : 'front';
-            const originalId = getSlotModuleId(newSlots[originalIndex], view);
-            if (originalId) {
-                for (let i = 0; i < newSlots.length; i++) {
-                    if (getSlotModuleId(newSlots[i], view) === originalId) {
-                        newSlots[i] = clearSlotView(newSlots[i], view);
-                    }
-                }
-            }
+    const handlePointerDown = (
+        e: React.PointerEvent<HTMLDivElement>,
+        module: RackModule,
+        originalIndex?: number
+    ) => {
+        if (e.button !== 0 || (e.target instanceof Element && e.target.closest('button'))) {
+            return;
         }
 
-        // 2. Place item
-        const instanceId =
-            originalIndex !== undefined
-                ? getSlotModuleId(rackSlots[originalIndex], isRearView ? 'rear' : 'front')!
-                : `${module.id}-${Date.now()}`;
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        pointerDragRef.current = {
+            pointerId: e.pointerId,
+            startX: e.clientX,
+            startY: e.clientY,
+            module,
+            originalIndex,
+            started: false,
+        };
+        setDraggedItem({ module, originalIndex });
+        setDragPointerPosition({ x: e.clientX, y: e.clientY });
+        setIsPointerDragging(false);
+        setDragOverIndex(null);
+        updateReplaceModifier(e.altKey);
+        updateCopyModifier(e.ctrlKey);
+    };
 
-        for (let i = 0; i < slotsNeeded; i++) {
-            newSlots[targetIndex + i] = setSlotView(
-                newSlots[targetIndex + i],
-                isRearView ? 'rear' : 'front',
-                instanceId,
-                module
+    const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+        const activeDrag = pointerDragRef.current;
+        if (!activeDrag || activeDrag.pointerId !== e.pointerId) return;
+
+        if (
+            !activeDrag.started &&
+            Math.hypot(e.clientX - activeDrag.startX, e.clientY - activeDrag.startY) < 5
+        ) {
+            return;
+        }
+
+        activeDrag.started = true;
+        setIsPointerDragging(true);
+        setDragPointerPosition({ x: e.clientX, y: e.clientY });
+        updateReplaceModifier(e.altKey);
+        updateCopyModifier(e.ctrlKey);
+        setDragOverIndex(
+            getDropTargetIndex(e.clientX, e.clientY, activeDrag.module)
+        );
+    };
+
+    const finishPointerDrag = () => {
+        pointerDragRef.current = null;
+        setDraggedItem(null);
+        setDragOverIndex(null);
+        setDragPointerPosition(null);
+        setIsPointerDragging(false);
+        updateReplaceModifier(false);
+        updateCopyModifier(false);
+    };
+
+    const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+        const activeDrag = pointerDragRef.current;
+        if (!activeDrag || activeDrag.pointerId !== e.pointerId) return;
+
+        const targetIndex = activeDrag.started
+            ? getDropTargetIndex(e.clientX, e.clientY, activeDrag.module)
+            : null;
+        const replaceOverlapping =
+            e.altKey || replaceModifierRef.current || isReplaceModifierActive;
+        const copyDraggedModule =
+            !replaceOverlapping &&
+            (e.ctrlKey || copyModifierRef.current || isCopyModifierActive);
+        if (activeDrag.started && targetIndex !== null) {
+            commitDrop(
+                targetIndex,
+                {
+                    module: activeDrag.module,
+                    originalIndex: activeDrag.originalIndex,
+                },
+                replaceOverlapping,
+                copyDraggedModule
             );
         }
 
-        setRackSlots(newSlots);
-        setDraggedItem(null);
+        finishPointerDrag();
+    };
+
+    const handlePointerCancel = () => {
+        finishPointerDrag();
     };
 
     // --- Handlers ---
@@ -729,10 +1006,100 @@ export default function App() {
         );
     }
 
+    const activeDragView: RackView = isRearView ? 'rear' : 'front';
+    const isCopyPreviewActive =
+        isCopyModifierActive && !isReplaceModifierActive;
+    const previewOriginalIndex = isCopyPreviewActive
+        ? undefined
+        : draggedItem?.originalIndex;
+    const previewIncomingModuleId =
+        previewOriginalIndex !== undefined
+            ? getSlotModuleId(rackSlots[previewOriginalIndex], activeDragView) ??
+              `__drag-preview-${dragOverIndex}`
+            : `__drag-preview-${dragOverIndex}`;
+    const preservedModuleId =
+        isCopyPreviewActive && draggedItem?.originalIndex !== undefined
+            ? getSlotModuleId(
+                  rackSlots[draggedItem.originalIndex],
+                  activeDragView
+              ) ?? undefined
+            : undefined;
+    const currentDropPlan =
+        draggedItem && dragOverIndex !== null
+            ? getDropPlan(
+                  dragOverIndex,
+                  draggedItem.module,
+                  previewOriginalIndex,
+                  previewIncomingModuleId,
+                  activeDragView,
+                  isReplaceModifierActive,
+                  preservedModuleId
+              )
+            : null;
+    const currentDropIsValid =
+        !draggedItem || dragOverIndex === null || currentDropPlan !== null;
+    const replacementDropPlan =
+        draggedItem &&
+        dragOverIndex !== null &&
+        !isReplaceModifierActive
+            ? getDropPlan(
+                  dragOverIndex,
+                  draggedItem.module,
+                  draggedItem.originalIndex,
+                  previewIncomingModuleId,
+                  activeDragView,
+                  true
+              )
+            : null;
+    const currentDropCanReplace =
+        !isReplaceModifierActive && replacementDropPlan !== null;
+    const changedDropSlotIndexes = new Set<number>();
+    const affectedModuleIds = new Set<string>();
+    if (currentDropPlan) {
+        rackSlots.forEach((slot, index) => {
+            const currentModuleId = getSlotModuleId(slot, activeDragView);
+            const plannedModuleId = getSlotModuleId(
+                currentDropPlan[index],
+                activeDragView
+            );
+            if (currentModuleId === plannedModuleId) return;
+
+            changedDropSlotIndexes.add(index);
+            if (currentModuleId !== null) affectedModuleIds.add(currentModuleId);
+            if (plannedModuleId !== null) affectedModuleIds.add(plannedModuleId);
+        });
+    }
+    const replacedModuleIds = new Set<string>();
+    if (isReplaceModifierActive && draggedItem && dragOverIndex !== null) {
+        const sourceModuleId =
+            previewOriginalIndex === undefined
+                ? null
+                : getSlotModuleId(
+                      rackSlots[previewOriginalIndex],
+                      activeDragView
+                  );
+        for (
+            let index = dragOverIndex;
+            index < dragOverIndex + draggedItem.module.uSize * 2 &&
+            index < rackSlots.length;
+            index++
+        ) {
+            const moduleId = getSlotModuleId(rackSlots[index], activeDragView);
+            if (moduleId !== null && moduleId !== sourceModuleId) {
+                replacedModuleIds.add(moduleId);
+            }
+        }
+    }
+
 
 
     return (
-        <div className="h-screen w-full overflow-hidden flex flex-col">
+        <div
+            className="h-screen w-full overflow-hidden flex flex-col"
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerCancel}
+        >
             <div className="flex-1 flex flex-col bg-gray-100 dark:bg-gray-900 text-gray-900 dark:text-gray-100 font-sans transition-colors duration-300">
                 {/* Header */}
                 <header className="h-14 border-b border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-950 flex items-center justify-between px-4 z-20 shrink-0">
@@ -970,6 +1337,79 @@ export default function App() {
                                     );
                                 })}
 
+                                {currentDropPlan &&
+                                    rackSlots.map((_, index) => {
+                                        const previewSlot = currentDropPlan[index];
+                                        const previewModuleId = getSlotModuleId(
+                                            previewSlot,
+                                            activeDragView
+                                        );
+                                        if (previewModuleId === null) return null;
+
+                                        const previousPreviewModuleId =
+                                            index > 0
+                                                ? getSlotModuleId(
+                                                      currentDropPlan[index - 1],
+                                                      activeDragView
+                                                  )
+                                                : null;
+                                        if (previousPreviewModuleId === previewModuleId) {
+                                            return null;
+                                        }
+
+                                        const previewModule = getSlotModule(
+                                            previewSlot,
+                                            activeDragView
+                                        );
+                                        if (!previewModule) return null;
+
+                                        const previewModuleSlots =
+                                            previewModule.uSize * 2;
+                                        const hasChangedSlots = Array.from(
+                                            { length: previewModuleSlots },
+                                            (_, offset) => index + offset
+                                        ).some((slotIndex) =>
+                                            changedDropSlotIndexes.has(slotIndex)
+                                        );
+                                        if (!hasChangedSlots) return null;
+
+                                        const isIncomingModule =
+                                            previewModuleId === previewIncomingModuleId;
+                                        const previewColor = isIncomingModule
+                                            ? 'border-indigo-400 bg-indigo-500/20'
+                                            : 'border-emerald-400 bg-emerald-500/20';
+
+                                        return (
+                                            <div
+                                                key={`drop-preview-${index}`}
+                                                aria-hidden="true"
+                                                className="pointer-events-none absolute inset-x-0 z-20"
+                                                style={{
+                                                    top: index * (U_PIXELS / 2),
+                                                    height: previewModule.uSize * U_PIXELS,
+                                                }}
+                                            >
+                                                <div
+                                                    className={`absolute inset-0 m-px overflow-hidden border-2 ${previewColor}`}
+                                                >
+                                                    <div className="absolute inset-0 opacity-35">
+                                                        <ModuleFace
+                                                            module={previewModule}
+                                                            rackWidth={rackSettings.widthStandard}
+                                                            isPowered={false}
+                                                            face="front"
+                                                        />
+                                                    </div>
+                                                    <span className="absolute left-1 top-1 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                                                        {isIncomingModule
+                                                            ? 'Incoming preview'
+                                                            : 'Moved preview'}
+                                                    </span>
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
+
                                 {rackSlots.map((slot, index) => {
                                     const view: RackView = isRearView ? 'rear' : 'front';
                                     const moduleId = getSlotModuleId(slot, view);
@@ -1032,26 +1472,10 @@ export default function App() {
 
                                     if (!shouldRender) return null;
 
-                                    // Drag visual logic (Keep as is, but consider 0.5U)
+                                    // Drag visual logic
                                     const uSize = draggedItem?.module.uSize || 1;
                                     const slotsNeeded = uSize * 2;
-
-                                    // Drag Over Logic
-                                    // With 0.5U support, we need precise drag targeting.
-                                    // If dragging 0.5U, we respect the exact dragOverIndex.
-                                    // If dragging 1U+, we might be snapping effectiveDragIndex to even.
-                                    // BUT, checkCanDrop enforces Even for 1U+. 
-                                    // So dragOverIndex might be Odd, but we want to visualize the snap to Even?
-                                    // Or does the UI expect user to mouse over Even?
-                                    // Let's stick to accurate feedback: If user hovers Odd with 1U, it's invalid (Red).
-                                    // So we don't snap effectiveDragIndex for validity, but maybe for visual alignment if we wanted to be helpful.
-                                    // For now, strict feedback:
-
-                                    const isValid = dragOverIndex !== null ? checkCanDrop(dragOverIndex, uSize, draggedItem?.originalIndex) : true;
-                                    // Specificity check:
-                                    // If dragging 0.5U (slotsNeeded=1).
-                                    // If dragOverIndex = Even (0). Range [0, 1). Match 0.
-                                    // If dragOverIndex = Odd (1). Range [1, 2). Match 1. (But index is 0!)
+                                    const isValid = currentDropIsValid;
 
                                     // Highlight Logic correction for Merged Slots
                                     let highlightStyle: React.CSSProperties = { inset: 0 };
@@ -1098,8 +1522,10 @@ export default function App() {
                                     return (
                                         <div
                                             key={index}
-                                            onDragOver={(e) => handleDragOver(e, index)}
-                                            onDrop={(e) => handleDrop(e, index)}
+                                            data-rack-slot-index={index}
+                                            data-rack-slot-count={Math.round(
+                                                renderedHeight / (U_PIXELS / 2)
+                                            )}
                                             className="relative z-[1] flex w-full transition-colors"
                                             // Use renderedHeight. 
                                             // NOTE: Module Start slot calculates full height.
@@ -1127,11 +1553,16 @@ export default function App() {
                                                 {/* Occupied Module */}
                                                 {isModuleStart && module && (
                                                     <div
-                                                        draggable="true"
-                                                        onDragStart={(e) =>
-                                                            handleDragStart(e, module, index)
+                                                        onPointerDown={(e) =>
+                                                            handlePointerDown(e, module, index)
                                                         }
-                                                        className="absolute inset-x-0 inset-y-0 m-px z-10 cursor-grab active:cursor-grabbing shadow-sm group-hover:shadow-lg transition-all"
+                                                        className={`absolute inset-x-0 inset-y-0 m-px z-10 cursor-grab touch-none active:cursor-grabbing shadow-sm group-hover:shadow-lg transition-all ${
+                                                            replacedModuleIds.has(moduleId)
+                                                                ? 'ring-4 ring-red-500'
+                                                                : affectedModuleIds.has(moduleId)
+                                                                  ? 'ring-4 ring-amber-400'
+                                                                  : ''
+                                                        }`}
                                                     >
                                                         <div className="relative w-full h-full">
                                                             <ModuleFace
@@ -1142,6 +1573,12 @@ export default function App() {
                                                                 isPowered={areAnimationsEnabled}
                                                                 face="front"
                                                             />
+
+                                                            {replacedModuleIds.has(moduleId) && (
+                                                                <span className="absolute left-6 top-1 z-20 rounded bg-red-600 px-2 py-1 text-[10px] font-bold text-white shadow">
+                                                                    Will be replaced
+                                                                </span>
+                                                            )}
 
                                                             {/* Hover Overlay Actions */}
                                                             <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors flex items-center justify-end px-2 opacity-0 group-hover:opacity-100">
@@ -1192,7 +1629,15 @@ export default function App() {
                                                     >
                                                         {isMainDragTarget && (
                                                             <span className={`text-xs font-bold ${isValid ? 'text-indigo-500' : 'text-red-500'} bg-white dark:bg-gray-900 px-2 py-1 rounded shadow`}>
-                                                                {isValid ? `Mount Here (${uSize}U)` : 'Cannot Mount Here'}
+                                                                {isValid
+                                                                    ? isReplaceModifierActive
+                                                                        ? 'Replace Here'
+                                                                        : isCopyPreviewActive
+                                                                          ? `Copy Here (${uSize}U) · Alt to Replace`
+                                                                          : `Mount / Rearrange (${uSize}U) · Alt to Replace`
+                                                                    : currentDropCanReplace
+                                                                      ? 'Hold Alt to Replace'
+                                                                      : 'Cannot Mount Here'}
                                                             </span>
                                                         )}
                                                     </div>
@@ -1263,11 +1708,10 @@ export default function App() {
                                                     {modules.map((module) => (
                                                         <div
                                                             key={module.id}
-                                                            draggable="true"
-                                                            onDragStart={(e) =>
-                                                                handleDragStart(e, module)
+                                                            onPointerDown={(e) =>
+                                                                handlePointerDown(e, module)
                                                             }
-                                                            className="group bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-2 cursor-grab hover:border-indigo-500 hover:shadow-md transition-all flex flex-col gap-2"
+                                                            className="group bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-2 cursor-grab touch-none hover:border-indigo-500 hover:shadow-md transition-all flex flex-col gap-2"
                                                         >
                                                             {/* Visual Preview */}
                                                             <div
@@ -1553,6 +1997,32 @@ export default function App() {
                     onChange={setCustomPanelSockets}
                     onClose={() => setIsPanelDesignerOpen(false)}
                 />
+            )}
+            {isPointerDragging && draggedItem && dragPointerPosition && (
+                <div
+                    aria-hidden="true"
+                    className={`pointer-events-none fixed z-[100] rounded border-2 px-3 py-2 text-xs font-semibold text-white shadow-xl ${
+                        isReplaceModifierActive
+                            ? 'border-red-400 bg-red-700/90'
+                            : isCopyModifierActive
+                              ? 'border-indigo-300 bg-indigo-700/90'
+                              : 'border-emerald-300 bg-emerald-700/90'
+                    }`}
+                    style={{
+                        left: dragPointerPosition.x + 14,
+                        top: dragPointerPosition.y + 14,
+                    }}
+                >
+                    {isReplaceModifierActive
+                        ? `Replace with ${draggedItem.module.name}`
+                        : isCopyModifierActive
+                          ? `Copy ${draggedItem.module.name}`
+                          : draggedItem.originalIndex === undefined
+                            ? `Add ${draggedItem.module.name}`
+                            : `Move ${draggedItem.module.name}`}
+                    {' · '}
+                    {draggedItem.module.uSize}U
+                </div>
             )}
         </div>
     );

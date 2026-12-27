@@ -1,5 +1,5 @@
 ## Why
-Because author activity was last year. But stil this is his project and all credits.
+Because author activity was last year. But stil this is his project and all credits. https://github.com/plagosus/rack-planner
 
 I will update sockets and parts library, in case some one want to help, fill free to open issue
 
