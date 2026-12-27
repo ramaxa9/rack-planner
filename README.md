@@ -100,8 +100,8 @@ If you just want to run the application without downloading the source code, you
 2.  Run the following command:
 
     ```bash
-mkdir -p data
-docker run -d -p 1019:80 -v "$(pwd)/data:/data" ramaxa9/rack-planner:latest
+    mkdir -p data
+    docker run -d -p 1019:80 -v "$(pwd)/data:/data" ramaxa9/rack-planner:latest
     ```
 *(You can change `1019` to any port you prefer, e.g., `-p 8080:80`.) The mounted folder stores the SQLite database and uploaded images.*
 
