@@ -20,7 +20,7 @@ I will update sockets and parts library, in case some one want to help, fill fre
  # Plans
  - **Wiring/Patch**
  - **Reports** for patch/wiring, for custon panels
-
+ - **Docker**
 ---
 ---
 ---
