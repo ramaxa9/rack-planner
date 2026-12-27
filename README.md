@@ -3,7 +3,8 @@ Because author activity was last year. But stil this is his project and all cred
 
 I will update sockets and parts library, in case some one want to help, fill free to open issue
 
-# My changes/improvements. One important thing - this is vibe codding. But it works
+# One important thing - this is vibe codding. But it works
+## My changes/improvements.
  - **Rear/Front View** with clearer translucent outlines for parts mounted on the opposite face
  - **Rack and part depths** in millimeters, including editable built-in part depths and live rack-depth updates
  - **Side View** with front-mounted parts on the left, rear-mounted parts on the right, depth overlaps highlighted, and out-of-rack depth shown in red
