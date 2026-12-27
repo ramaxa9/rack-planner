@@ -15,6 +15,8 @@ import {
     Image,
     FileText,
     ArrowLeftRight,
+    ChevronDown,
+    PanelLeft,
 } from 'lucide-react';
 import { toPng } from 'html-to-image';
 import type {
@@ -30,15 +32,36 @@ import { CustomPanelDesigner } from './components/CustomPanelDesigner';
 import { COLOR_OPTIONS } from './constants/colors';
 import { MODULE_HEIGHT_OPTIONS, PREDEFINED_MODULES } from './data/modules';
 import { getPanelSocketQuantities, PANEL_SOCKET_TEMPLATES } from './data/panelSockets';
+import {
+    DEFAULT_PART_DEPTH_MM,
+    DEFAULT_PANEL_DEPTH_MM,
+    DEFAULT_RACK_DEPTH_MM,
+    parseCustomLibrary,
+    parseBuiltInDepthOverrides,
+    parseRackModule,
+    parseRackSettings,
+    parseRackSlots,
+} from './utils/rackData';
 
 // --- Constants for Proportional Rendering ---
 const U_PIXELS = 90;
+const MM_PER_U = 44.45;
+const SIDE_VIEW_FRAME_BORDER_PX = 2;
 const PIXELS_PER_INCH = U_PIXELS / 1.75;
 const WIDTH_19_INCH = Math.round(19 * PIXELS_PER_INCH);
 const WIDTH_10_INCH = Math.round(10 * PIXELS_PER_INCH);
 const RAIL_WIDTH = Math.round(0.625 * PIXELS_PER_INCH);
+const PREDEFINED_MODULES_BY_ID = new Map(
+    PREDEFINED_MODULES.map((module) => [module.id, module])
+);
 
 type RackView = 'front' | 'rear';
+
+type DraggedRackItem = {
+    module: RackModule;
+    originalIndex?: number;
+    view: RackView;
+};
 
 const getSlotModuleId = (slot: RackSlot, view: RackView) =>
     view === 'rear' ? slot.rearModuleId ?? null : slot.moduleId;
@@ -61,22 +84,398 @@ const setSlotView = (
         ? { ...slot, rearModuleId: moduleId, rearModule: module }
         : { ...slot, moduleId, module };
 
+type MountedRackModule = {
+    module: RackModule;
+    startIndex: number;
+    endIndex: number;
+};
+
+type RackDepthOverlap = {
+    front: MountedRackModule;
+    rear: MountedRackModule;
+    overlapMm: number;
+    startIndex: number;
+    endIndex: number;
+};
+
+const getMountedRackModules = (
+    rackSlots: RackSlot[],
+    view: RackView
+): MountedRackModule[] =>
+    rackSlots.flatMap((slot, startIndex) => {
+        const moduleId = getSlotModuleId(slot, view);
+        const module = getSlotModule(slot, view);
+        if (
+            moduleId === null ||
+            !module ||
+            (startIndex > 0 &&
+                getSlotModuleId(rackSlots[startIndex - 1], view) === moduleId)
+        ) {
+            return [];
+        }
+
+        return [
+            {
+                module,
+                startIndex,
+                endIndex: startIndex + module.uSize * 2,
+            },
+        ];
+    });
+
+const getRackSideViewDimensions = (
+    rackSlots: RackSlot[],
+    rackDepthMm: number
+) => {
+    const maxFrontDepthMm = Math.max(
+        0,
+        ...getMountedRackModules(rackSlots, 'front').map(
+            ({ module }) => module.depthMm
+        )
+    );
+    const maxRearDepthMm = Math.max(
+        0,
+        ...getMountedRackModules(rackSlots, 'rear').map(
+            ({ module }) => module.depthMm
+        )
+    );
+    const frontOverhangMm = Math.max(0, maxFrontDepthMm - rackDepthMm);
+    const rearOverhangMm = Math.max(0, maxRearDepthMm - rackDepthMm);
+
+    return {
+        frontOverhangMm,
+        rearOverhangMm,
+        widthMm: rackDepthMm + frontOverhangMm + rearOverhangMm,
+    };
+};
+
+const getRackDepthOverlaps = (
+    rackSlots: RackSlot[],
+    rackDepthMm: number
+): RackDepthOverlap[] => {
+    const overlaps: RackDepthOverlap[] = [];
+    const frontModules = getMountedRackModules(rackSlots, 'front');
+    const rearModules = getMountedRackModules(rackSlots, 'rear');
+
+    for (const front of frontModules) {
+        for (const rear of rearModules) {
+            const overlapMm =
+                front.module.depthMm + rear.module.depthMm - rackDepthMm;
+            const startIndex = Math.max(front.startIndex, rear.startIndex);
+            const endIndex = Math.min(front.endIndex, rear.endIndex);
+            if (overlapMm <= 0 || startIndex >= endIndex) continue;
+
+            overlaps.push({ front, rear, overlapMm, startIndex, endIndex });
+        }
+    }
+
+    return overlaps;
+};
+
+const getDepthOverlapWarnings = (overlaps: RackDepthOverlap[]) => {
+    const warnings = new Map<
+        string,
+        {
+            overlapMm: number;
+            otherModuleStartIndex: number;
+            otherModuleName: string;
+        }[]
+    >();
+    const addWarning = (
+        view: RackView,
+        startIndex: number,
+        overlapMm: number,
+        otherModuleStartIndex: number,
+        otherModuleName: string
+    ) => {
+        const key = `${view}:${startIndex}`;
+        warnings.set(key, [
+            ...(warnings.get(key) ?? []),
+            { overlapMm, otherModuleName, otherModuleStartIndex },
+        ]);
+    };
+
+    for (const overlap of overlaps) {
+        addWarning(
+            'front',
+            overlap.front.startIndex,
+            overlap.overlapMm,
+            overlap.rear.startIndex,
+            overlap.rear.module.name
+        );
+        addWarning(
+            'rear',
+            overlap.rear.startIndex,
+            overlap.overlapMm,
+            overlap.front.startIndex,
+            overlap.front.module.name
+        );
+    }
+
+    return warnings;
+};
+
+const OutOfRackWarning = ({
+    module,
+    rackDepthMm,
+    label,
+    position,
+}: {
+    module: RackModule;
+    rackDepthMm: number;
+    label?: string;
+    position: 'top' | 'bottom';
+}) => {
+    const outOfRackMm = module.depthMm - rackDepthMm;
+    if (outOfRackMm <= 0) return null;
+
+    return (
+        <span
+            title={`${label ? `${label} ` : `${module.name} `}extends ${outOfRackMm} mm beyond the rack`}
+            className={`pointer-events-none absolute ${position === 'top' ? 'top-1' : 'bottom-1'} left-1 z-20 max-w-[80%] break-words rounded bg-red-700/95 px-2 py-1 text-left text-[10px] font-bold leading-tight text-white shadow`}
+        >
+            {label ? `${label} · ` : ''}
+            {outOfRackMm} mm outside rack
+        </span>
+    );
+};
+
+const RackSideView = ({
+    rackSlots,
+    rackDepthMm,
+    heightU,
+    overlaps,
+}: {
+    rackSlots: RackSlot[];
+    rackDepthMm: number;
+    heightU: number;
+    overlaps: RackDepthOverlap[];
+}) => {
+    const frontModules = getMountedRackModules(rackSlots, 'front');
+    const rearModules = getMountedRackModules(rackSlots, 'rear');
+    const { rearOverhangMm, widthMm } = getRackSideViewDimensions(
+        rackSlots,
+        rackDepthMm
+    );
+    const pixelsPerMm = U_PIXELS / MM_PER_U;
+    const depthWidth = rackDepthMm * pixelsPerMm;
+    const frontOffset = rearOverhangMm * pixelsPerMm;
+
+    return (
+        <div
+            className="relative flex shrink-0 flex-col"
+            style={{ width: widthMm * pixelsPerMm }}
+        >
+            <div
+                className="flex h-8 items-center justify-between rounded-t-sm border-b border-gray-600 bg-gray-700 px-2 text-[10px] font-bold tracking-wider text-white"
+                style={{ width: depthWidth, marginLeft: frontOffset }}
+            >
+                <span>FRONT</span>
+                <span>RACK DEPTH · {rackDepthMm} mm</span>
+                <span>REAR</span>
+            </div>
+            <div
+                className="relative overflow-visible border-x-2 border-gray-800 bg-[#1a1b26] shadow-2xl"
+                style={{
+                    width: depthWidth,
+                    height: heightU * U_PIXELS,
+                    marginLeft: frontOffset,
+                }}
+            >
+                {Array.from({ length: heightU }, (_, index) => (
+                    <div
+                        key={`side-unit-${index}`}
+                        className="pointer-events-none absolute inset-x-0 border-b border-gray-700/70"
+                        style={{ top: (index + 1) * U_PIXELS, height: 0 }}
+                    >
+                        <span className="absolute right-1 top-1 text-[9px] font-mono text-gray-500">
+                            {heightU - index}
+                        </span>
+                    </div>
+                ))}
+                <div className="pointer-events-none absolute inset-y-0 left-0 z-[1] w-2 border-r border-gray-400/50 bg-gray-500/70" />
+                <div className="pointer-events-none absolute inset-y-0 right-0 z-[1] w-2 border-l border-gray-400/50 bg-gray-500/70" />
+
+                {frontModules.map(({ module, startIndex }) => (
+                    <div
+                        key={`front-${startIndex}`}
+                        title={`Front: ${module.name} · ${module.depthMm} mm deep`}
+                        className={`absolute z-[2] flex items-center border-2 border-sky-300/80 px-2 text-[10px] font-semibold text-white shadow ${module.color || 'bg-gray-700'}`}
+                        style={{
+                            left: -SIDE_VIEW_FRAME_BORDER_PX,
+                            top: startIndex * (U_PIXELS / 2),
+                            width:
+                                Math.min(module.depthMm, rackDepthMm) *
+                                pixelsPerMm,
+                            height: module.uSize * U_PIXELS,
+                        }}
+                    >
+                        <span
+                            className="truncate drop-shadow"
+                            style={{
+                                maxWidth:
+                                    Math.max(
+                                        0,
+                                        Math.min(module.depthMm, rackDepthMm) *
+                                            pixelsPerMm -
+                                            16
+                                    ),
+                            }}
+                        >
+                            Front · {module.name} · {module.depthMm} mm
+                        </span>
+                    </div>
+                ))}
+
+                {rearModules.map(({ module, startIndex }) => (
+                    <div
+                        key={`rear-${startIndex}`}
+                        title={`Rear: ${module.name} · ${module.depthMm} mm deep`}
+                        className={`absolute z-[3] flex items-center justify-end border-2 border-amber-300/80 px-2 text-right text-[10px] font-semibold text-white shadow ${module.color || 'bg-gray-700'}`}
+                        style={{
+                            right: -SIDE_VIEW_FRAME_BORDER_PX,
+                            top: startIndex * (U_PIXELS / 2),
+                            width:
+                                Math.min(module.depthMm, rackDepthMm) *
+                                pixelsPerMm,
+                            height: module.uSize * U_PIXELS,
+                        }}
+                    >
+                        <span
+                            className="truncate drop-shadow"
+                            style={{
+                                maxWidth:
+                                    Math.max(
+                                        0,
+                                        Math.min(module.depthMm, rackDepthMm) *
+                                            pixelsPerMm -
+                                            16
+                                    ),
+                            }}
+                        >
+                            Rear · {module.name} · {module.depthMm} mm
+                        </span>
+                    </div>
+                ))}
+
+                {overlaps.map(({ front, rear, overlapMm, startIndex, endIndex }) => {
+                    const leftMm = Math.max(
+                        0,
+                        rackDepthMm - rear.module.depthMm
+                    );
+                    const rightMm = Math.min(
+                        rackDepthMm,
+                        front.module.depthMm
+                    );
+
+                    return (
+                        <div
+                            key={`${front.startIndex}-${rear.startIndex}`}
+                            title={`Depth overlap: ${overlapMm} mm between ${front.module.name} and ${rear.module.name}`}
+                            className="pointer-events-none absolute z-20 flex items-start justify-center border-x border-red-300 bg-red-500/40"
+                            style={{
+                                left:
+                                    -SIDE_VIEW_FRAME_BORDER_PX +
+                                    leftMm * pixelsPerMm,
+                                width: (rightMm - leftMm) * pixelsPerMm,
+                                top: startIndex * (U_PIXELS / 2),
+                                height: (endIndex - startIndex) * (U_PIXELS / 2),
+                            }}
+                        >
+                            <span className="absolute left-1/2 top-1 -translate-x-1/2 whitespace-nowrap rounded bg-red-700 px-2 py-1 text-[10px] font-bold text-white shadow">
+                                {overlapMm} mm overlap · {front.module.name} /{' '}
+                                {rear.module.name}
+                            </span>
+                        </div>
+                    );
+                })}
+            </div>
+            {frontModules
+                .filter(({ module }) => module.depthMm > rackDepthMm)
+                .map(({ module, startIndex }) => {
+                    const overhangMm = module.depthMm - rackDepthMm;
+                    return (
+                        <div
+                            key={`front-overhang-${startIndex}`}
+                            title={`${overhangMm} mm outside rack`}
+                            className="pointer-events-none absolute z-30 flex items-center justify-center border-x-2 border-white bg-red-600"
+                            style={{
+                                left: frontOffset + depthWidth,
+                                top: 32 + startIndex * (U_PIXELS / 2),
+                                width: overhangMm * pixelsPerMm,
+                                height: module.uSize * U_PIXELS,
+                                backgroundImage:
+                                    'repeating-linear-gradient(135deg, rgba(255,255,255,.35) 0 6px, rgba(220,38,38,.95) 6px 12px)',
+                            }}
+                        >
+                            <span className="absolute left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-white px-2 py-1 text-[10px] font-black uppercase text-red-900 shadow-lg">
+                                {overhangMm} mm outside rack
+                            </span>
+                        </div>
+                    );
+                })}
+            {rearModules
+                .filter(({ module }) => module.depthMm > rackDepthMm)
+                .map(({ module, startIndex }) => {
+                    const overhangMm = module.depthMm - rackDepthMm;
+                    return (
+                        <div
+                            key={`rear-overhang-${startIndex}`}
+                            title={`${overhangMm} mm outside rack`}
+                            className="pointer-events-none absolute z-30 flex items-center justify-center border-x-2 border-white bg-red-600"
+                            style={{
+                                left:
+                                    frontOffset -
+                                    overhangMm * pixelsPerMm,
+                                top: 32 + startIndex * (U_PIXELS / 2),
+                                width: overhangMm * pixelsPerMm,
+                                height: module.uSize * U_PIXELS,
+                                backgroundImage:
+                                    'repeating-linear-gradient(135deg, rgba(255,255,255,.35) 0 6px, rgba(220,38,38,.95) 6px 12px)',
+                            }}
+                        >
+                            <span className="absolute left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-white px-2 py-1 text-[10px] font-black uppercase text-red-900 shadow-lg">
+                                {overhangMm} mm outside rack
+                            </span>
+                        </div>
+                    );
+                })}
+            <div
+                className="h-4 rounded-b-lg bg-gray-800 shadow-lg"
+                style={{ width: depthWidth, marginLeft: frontOffset }}
+            />
+            <p className="mt-3 text-center text-xs text-gray-500">
+                Front-mounted parts extend from the left; rear-mounted parts extend from the right. Red marks depth outside the rack.
+            </p>
+        </div>
+    );
+};
+
 
 
 export default function App() {
     const [rackSettings, setRackSettings] = useState<RackSettings>({
         heightU: 10,
         widthStandard: '19inch',
+        depthMm: DEFAULT_RACK_DEPTH_MM,
     });
     const [rackSlots, setRackSlots] = useState<RackSlot[]>([]);
     const [customLibrary, setCustomLibrary] = useState<RackModule[]>([]);
+    const [builtInDepthOverrides, setBuiltInDepthOverrides] = useState<
+        Record<string, number>
+    >({});
     const [isLoading, setIsLoading] = useState(true);
+    const [rackDepthInput, setRackDepthInput] = useState(
+        String(DEFAULT_RACK_DEPTH_MM)
+    );
 
     const [scale, setScale] = useState(1);
     const containerRef = useRef<HTMLDivElement>(null);
     const rackExportRef = useRef<HTMLDivElement>(null);
     const configInputRef = useRef<HTMLInputElement>(null);
+    const customDataInputRef = useRef<HTMLInputElement>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
+    const colorPickerRef = useRef<HTMLDetailsElement>(null);
     const [isDarkMode, setIsDarkMode] = useState(() => {
         if (typeof window !== 'undefined') {
             const saved = localStorage.getItem('theme');
@@ -89,7 +488,8 @@ export default function App() {
     });
     const [areAnimationsEnabled, setAreAnimationsEnabled] = useState(true);
     const [isRearView, setIsRearView] = useState(false);
-    const [draggedItem, setDraggedItem] = useState<{ module: RackModule; originalIndex?: number } | null>(null);
+    const [isSideView, setIsSideView] = useState(false);
+    const [draggedItem, setDraggedItem] = useState<DraggedRackItem | null>(null);
     const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
     const [isReplaceModifierActive, setIsReplaceModifierActive] = useState(false);
     const replaceModifierRef = useRef(false);
@@ -101,6 +501,7 @@ export default function App() {
         startY: number;
         module: RackModule;
         originalIndex?: number;
+        view: RackView;
         started: boolean;
     } | null>(null);
     const [dragPointerPosition, setDragPointerPosition] = useState<{
@@ -111,8 +512,24 @@ export default function App() {
     const [searchQuery, setSearchQuery] = useState('');
     const [libraryTab, setLibraryTab] = useState<'catalog' | 'custom'>('catalog');
     const [editingModuleId, setEditingModuleId] = useState<string | null>(null);
+    const [mountedModuleEditTarget, setMountedModuleEditTarget] = useState<{
+        view: RackView;
+        moduleId: string;
+    } | null>(null);
+    const [mountedNameDraft, setMountedNameDraft] = useState('');
+    const [mountedDepthDraft, setMountedDepthDraft] = useState('');
+    const [mountedColorDraft, setMountedColorDraft] = useState(
+        COLOR_OPTIONS[0].value
+    );
+    const [editingBuiltInDepthId, setEditingBuiltInDepthId] = useState<string | null>(
+        null
+    );
+    const [builtInDepthDraft, setBuiltInDepthDraft] = useState('');
     const [customName, setCustomName] = useState('');
     const [customU, setCustomU] = useState(1);
+    const [customDepthMm, setCustomDepthMm] = useState(
+        String(DEFAULT_PART_DEPTH_MM)
+    );
     const [customType, setCustomType] = useState<ModuleType>('generic');
     const [customColor, setCustomColor] = useState(COLOR_OPTIONS[0].value);
     const [customImage, setCustomImage] = useState<string | null>(null);
@@ -170,8 +587,17 @@ export default function App() {
 
                 const padding = 0; // p-8 removed
                 const rackH = rackSettings.heightU * U_PIXELS + 32 + 16 + 50; // Roof(32) + Floor(16) + Buffer
-                const rackW =
-                    (rackSettings.widthStandard === '19inch' ? WIDTH_19_INCH : WIDTH_10_INCH) + 50; // Buffer
+                const rackW = isSideView
+                    ? (getRackSideViewDimensions(
+                          rackSlots,
+                          rackSettings.depthMm
+                      ).widthMm *
+                          U_PIXELS) /
+                          MM_PER_U +
+                      50
+                    : (rackSettings.widthStandard === '19inch'
+                          ? WIDTH_19_INCH
+                          : WIDTH_10_INCH) + 50;
 
                 const scaleH = (containerH - padding) / rackH;
                 const scaleW = (containerW - padding) / rackW;
@@ -187,7 +613,11 @@ export default function App() {
         setTimeout(handleResize, 100);
 
         return () => window.removeEventListener('resize', handleResize);
-    }, [rackSettings]);
+    }, [rackSettings, rackSlots, isSideView]);
+
+    useEffect(() => {
+        setRackDepthInput(String(rackSettings.depthMm));
+    }, [rackSettings.depthMm]);
 
     // Load from LocalStorage on mount
     useEffect(() => {
@@ -195,23 +625,33 @@ export default function App() {
             const savedSettings = localStorage.getItem('rackSettings');
             const savedSlots = localStorage.getItem('rackSlots');
             const savedCustomLib = localStorage.getItem('customLibrary');
+            const savedBuiltInDepths = localStorage.getItem('builtInDepthOverrides');
 
             let initialHeight = 10;
 
             if (savedSettings) {
-                const parsedSettings = JSON.parse(savedSettings);
-                if (parsedSettings.heightU > 0) {
-                    setRackSettings(parsedSettings);
-                    initialHeight = parsedSettings.heightU;
-                }
+                const parsedSettings = parseRackSettings(
+                    JSON.parse(savedSettings),
+                    true
+                );
+                setRackSettings(parsedSettings);
+                initialHeight = parsedSettings.heightU;
             }
 
             if (savedCustomLib) {
-                setCustomLibrary(JSON.parse(savedCustomLib));
+                setCustomLibrary(
+                    parseCustomLibrary(JSON.parse(savedCustomLib), true)
+                );
+            }
+
+            if (savedBuiltInDepths) {
+                setBuiltInDepthOverrides(
+                    parseBuiltInDepthOverrides(JSON.parse(savedBuiltInDepths))
+                );
             }
 
             if (savedSlots) {
-                const parsedSlots: RackSlot[] = JSON.parse(savedSlots);
+                const parsedSlots = parseRackSlots(JSON.parse(savedSlots), true);
 
                 // MIGRATION: Check if we need to migrate from 1U resolution to 0.5U resolution
                 // Old format: length === initialHeight
@@ -265,8 +705,39 @@ export default function App() {
             localStorage.setItem('rackSettings', JSON.stringify(rackSettings));
             localStorage.setItem('rackSlots', JSON.stringify(rackSlots));
             localStorage.setItem('customLibrary', JSON.stringify(customLibrary));
+            localStorage.setItem(
+                'builtInDepthOverrides',
+                JSON.stringify(builtInDepthOverrides)
+            );
         }
-    }, [rackSettings, rackSlots, customLibrary, isLoading]);
+    }, [rackSettings, rackSlots, customLibrary, builtInDepthOverrides, isLoading]);
+
+    useEffect(() => {
+        if (isLoading) return;
+
+        setRackSlots((slots) => {
+            let changed = false;
+            const updatedSlots = slots.map((slot) => {
+                const updateModuleDepth = (module?: RackModule) => {
+                    if (!module) return module;
+                    const builtInModule = PREDEFINED_MODULES_BY_ID.get(module.id);
+                    if (!builtInModule) return module;
+                    const depthMm =
+                        builtInDepthOverrides[module.id] ?? builtInModule.depthMm;
+                    if (depthMm === module.depthMm) return module;
+                    changed = true;
+                    return { ...module, depthMm };
+                };
+
+                const module = updateModuleDepth(slot.module);
+                const rearModule = updateModuleDepth(slot.rearModule);
+                return module === slot.module && rearModule === slot.rearModule
+                    ? slot
+                    : { ...slot, module, rearModule };
+            });
+            return changed ? updatedSlots : slots;
+        });
+    }, [builtInDepthOverrides, isLoading]);
 
     // Initializer
     const initializeRack = (size: number) => {
@@ -347,6 +818,89 @@ export default function App() {
         setRackSettings((prev) => ({ ...prev, heightU: newHeight }));
         setRackSlots(updatedSlots);
     };
+
+    const commitRackDepth = () => {
+        const depthMm = Number(rackDepthInput);
+        if (Number.isInteger(depthMm) && depthMm > 0) {
+            setRackSettings((settings) => ({ ...settings, depthMm }));
+        } else {
+            setRackDepthInput(String(rackSettings.depthMm));
+        }
+    };
+
+    const updateRackDepth = (value: string) => {
+        setRackDepthInput(value);
+        const depthMm = Number(value);
+        if (
+            value.trim() !== '' &&
+            Number.isInteger(depthMm) &&
+            depthMm > 0
+        ) {
+            setRackSettings((settings) =>
+                settings.depthMm === depthMm
+                    ? settings
+                    : { ...settings, depthMm }
+            );
+        }
+    };
+
+    const openMountedModuleEditor = (
+        view: RackView,
+        moduleId: string,
+        module: RackModule
+    ) => {
+        setMountedModuleEditTarget({ view, moduleId });
+        setMountedNameDraft(module.name);
+        setMountedDepthDraft(String(module.depthMm));
+        setMountedColorDraft(module.color ?? 'bg-gray-700');
+    };
+
+    const saveMountedModuleEdits = () => {
+        const target = mountedModuleEditTarget;
+        const name = mountedNameDraft.trim();
+        const depthMm = Number(mountedDepthDraft);
+        if (!target || !name || !Number.isInteger(depthMm) || depthMm <= 0) {
+            return;
+        }
+
+        setRackSlots((slots) =>
+            slots.map((slot) => {
+                if (
+                    target.view === 'front' &&
+                    slot.moduleId === target.moduleId &&
+                    slot.module
+                ) {
+                    return {
+                        ...slot,
+                        module: {
+                            ...slot.module,
+                            name,
+                            depthMm,
+                            color: mountedColorDraft,
+                        },
+                    };
+                }
+                if (
+                    target.view === 'rear' &&
+                    slot.rearModuleId === target.moduleId &&
+                    slot.rearModule
+                ) {
+                    return {
+                        ...slot,
+                        rearModule: {
+                            ...slot.rearModule,
+                            name,
+                            depthMm,
+                            color: mountedColorDraft,
+                        },
+                    };
+                }
+                return slot;
+            })
+        );
+        setMountedModuleEditTarget(null);
+    };
+
 
     // --- Drag and Drop Handlers ---
 
@@ -485,47 +1039,226 @@ export default function App() {
         if (relocationPlan) return relocationPlan;
 
         if (
+            originalIndex !== undefined &&
+            sourceModuleId !== null &&
+            sourceModule &&
+            displacedModules.size === 1
+        ) {
+            const [displacedId, displaced] = [...displacedModules.entries()][0];
+            const sourceSlots = sourceModule.uSize * 2;
+            const displacedSlots = displaced.module.uSize * 2;
+            const sourceEnd = originalIndex + sourceSlots;
+            const displacedEnd = displaced.startIndex + displacedSlots;
+            if (
+                sourceEnd === displaced.startIndex ||
+                displacedEnd === originalIndex
+            ) {
+                const leftStart = Math.min(
+                    originalIndex,
+                    displaced.startIndex
+                );
+                const firstModule =
+                    originalIndex < displaced.startIndex
+                        ? { id: sourceModuleId, module: sourceModule }
+                        : { id: displacedId, module: displaced.module };
+                const secondModule =
+                    originalIndex < displaced.startIndex
+                        ? { id: displacedId, module: displaced.module }
+                        : { id: sourceModuleId, module: sourceModule };
+                const swappedSlots = clearedSlots.map((slot) => slot);
+                placeModule(
+                    swappedSlots,
+                    leftStart,
+                    secondModule.id,
+                    secondModule.module
+                );
+                placeModule(
+                    swappedSlots,
+                    leftStart + secondModule.module.uSize * 2,
+                    firstModule.id,
+                    firstModule.module
+                );
+                return swappedSlots;
+            }
+        }
+
+        if (
             originalIndex === undefined ||
             sourceModuleId === null ||
-            !sourceModule ||
-            displacedModules.size !== 1
+            !sourceModule
         ) {
             return null;
         }
 
-        const [displacedId, displaced] = [...displacedModules.entries()][0];
-        const sourceSlots = sourceModule.uSize * 2;
-        const displacedSlots = displaced.module.uSize * 2;
-        const sourceEnd = originalIndex + sourceSlots;
-        const displacedEnd = displaced.startIndex + displacedSlots;
-        if (sourceEnd !== displaced.startIndex && displacedEnd !== originalIndex) {
-            return null;
+        const reflowItems = getMountedRackModules(rackSlots, view)
+            .flatMap((mounted) => {
+                const id = getSlotModuleId(
+                    rackSlots[mounted.startIndex],
+                    view
+                );
+                if (id === null || id === sourceModuleId) return [];
+                return [
+                    {
+                        id,
+                        module: mounted.module,
+                        startIndex: mounted.startIndex,
+                        slotCount: mounted.module.uSize * 2,
+                    },
+                ];
+            })
+            .sort((first, second) => {
+                const firstIsDisplaced = displacedModules.has(first.id);
+                const secondIsDisplaced = displacedModules.has(second.id);
+                if (firstIsDisplaced !== secondIsDisplaced) {
+                    return firstIsDisplaced ? -1 : 1;
+                }
+                return first.startIndex - second.startIndex;
+            });
+        const leftCapacity = targetIndex;
+        const rightStart = targetIndex + slotsNeeded;
+        const rightCapacity = rackSlots.length - rightStart;
+        const totalSlotCount = reflowItems.reduce(
+            (total, item) => total + item.slotCount,
+            0
+        );
+        const minLeftSlotCount = Math.max(
+            0,
+            totalSlotCount - rightCapacity
+        );
+        const maxLeftSlotCount = Math.min(leftCapacity, totalSlotCount);
+        if (minLeftSlotCount > maxLeftSlotCount) return null;
+
+        const reachableSlotCounts = new Set([0]);
+        const previousSubset = new Map<
+            number,
+            { previousSlotCount: number; itemIndex: number }
+        >();
+        reflowItems.forEach((item, itemIndex) => {
+            for (
+                let slotCount = maxLeftSlotCount - item.slotCount;
+                slotCount >= 0;
+                slotCount--
+            ) {
+                if (!reachableSlotCounts.has(slotCount)) continue;
+                const nextSlotCount = slotCount + item.slotCount;
+                if (reachableSlotCounts.has(nextSlotCount)) continue;
+                reachableSlotCounts.add(nextSlotCount);
+                previousSubset.set(nextSlotCount, {
+                    previousSlotCount: slotCount,
+                    itemIndex,
+                });
+            }
+        });
+
+        const possibleLeftSlotCounts = [...reachableSlotCounts]
+            .filter(
+                (slotCount) =>
+                    slotCount >= minLeftSlotCount &&
+                    slotCount <= maxLeftSlotCount
+            )
+            .sort((first, second) => second - first);
+
+        const packModules = (
+            slots: RackSlot[],
+            items: typeof reflowItems,
+            startIndex: number,
+            endIndex: number
+        ) => {
+            let nextIndex = startIndex;
+            const halfUnitItems = items.filter(
+                (item) => item.module.uSize < 1
+            );
+            const fullUnitItems = items.filter(
+                (item) => item.module.uSize >= 1
+            );
+
+            if (nextIndex % 2 !== 0 && fullUnitItems.length > 0) {
+                const alignmentModule = halfUnitItems.shift();
+                if (alignmentModule) {
+                    if (
+                        nextIndex + alignmentModule.slotCount >
+                        endIndex
+                    ) {
+                        return false;
+                    }
+                    placeModule(
+                        slots,
+                        nextIndex,
+                        alignmentModule.id,
+                        alignmentModule.module
+                    );
+                    nextIndex += alignmentModule.slotCount;
+                } else {
+                    nextIndex++;
+                }
+            }
+
+            for (const item of fullUnitItems) {
+                if (nextIndex % 2 !== 0) nextIndex++;
+                if (nextIndex + item.slotCount > endIndex) return false;
+                placeModule(slots, nextIndex, item.id, item.module);
+                nextIndex += item.slotCount;
+            }
+
+            for (const item of halfUnitItems) {
+                if (nextIndex + item.slotCount > endIndex) return false;
+                placeModule(slots, nextIndex, item.id, item.module);
+                nextIndex += item.slotCount;
+            }
+
+            return true;
+        };
+
+        for (const leftSlotCount of possibleLeftSlotCounts) {
+            const leftItemIndexes = new Set<number>();
+            let remainingSlotCount = leftSlotCount;
+            while (remainingSlotCount > 0) {
+                const previous = previousSubset.get(remainingSlotCount);
+                if (!previous) break;
+                leftItemIndexes.add(previous.itemIndex);
+                remainingSlotCount = previous.previousSlotCount;
+            }
+            if (remainingSlotCount !== 0) continue;
+
+            const leftItems = reflowItems.filter((_, index) =>
+                leftItemIndexes.has(index)
+            );
+            const rightItems = reflowItems.filter(
+                (_, index) => !leftItemIndexes.has(index)
+            );
+            const reflowedSlots = rackSlots.map((slot) =>
+                clearSlotView(slot, view)
+            );
+            placeModule(
+                reflowedSlots,
+                targetIndex,
+                incomingModuleId,
+                module
+            );
+
+            if (
+                packModules(reflowedSlots, leftItems, 0, leftCapacity) &&
+                packModules(
+                    reflowedSlots,
+                    rightItems,
+                    rightStart,
+                    rackSlots.length
+                )
+            ) {
+                return reflowedSlots;
+            }
         }
 
-        const leftStart = Math.min(originalIndex, displaced.startIndex);
-        const firstModule =
-            originalIndex < displaced.startIndex
-                ? { id: sourceModuleId, module: sourceModule }
-                : { id: displacedId, module: displaced.module };
-        const secondModule =
-            originalIndex < displaced.startIndex
-                ? { id: displacedId, module: displaced.module }
-                : { id: sourceModuleId, module: sourceModule };
-        const swappedSlots = clearedSlots.map((slot) => slot);
-        placeModule(swappedSlots, leftStart, secondModule.id, secondModule.module);
-        placeModule(
-            swappedSlots,
-            leftStart + secondModule.module.uSize * 2,
-            firstModule.id,
-            firstModule.module
-        );
-        return swappedSlots;
+        return null;
     };
 
     const getDropTargetIndex = (
         clientX: number,
         clientY: number,
-        module: RackModule
+        module: RackModule,
+        drag?: Pick<DraggedRackItem, 'originalIndex' | 'view'>,
+        copyDraggedModule = false,
+        replaceOverlapping = false
     ): number | null => {
         const target = document.elementFromPoint(clientX, clientY);
         const slotElement = target?.closest<HTMLElement>('[data-rack-slot-index]');
@@ -561,12 +1294,65 @@ export default function App() {
             placementCount - 1
         );
 
-        return baseIndex + placement * placementStep;
+        const lastStartIndex = Math.max(0, rackSlots.length - sourceSlots);
+        const lastAlignedStartIndex =
+            module.uSize >= 1
+                ? Math.floor(lastStartIndex / 2) * 2
+                : lastStartIndex;
+        const requestedIndex = Math.min(
+            baseIndex + placement * placementStep,
+            lastAlignedStartIndex
+        );
+
+        if (
+            !drag ||
+            drag.originalIndex === undefined ||
+            copyDraggedModule ||
+            replaceOverlapping
+        ) {
+            return requestedIndex;
+        }
+
+        const sourceModuleId = getSlotModuleId(
+            rackSlots[drag.originalIndex],
+            drag.view
+        );
+        if (!sourceModuleId) return requestedIndex;
+
+        const canRearrangeAt = (targetIndex: number) =>
+            getDropPlan(
+                targetIndex,
+                module,
+                drag.originalIndex,
+                sourceModuleId,
+                drag.view
+            ) !== null;
+
+        if (canRearrangeAt(requestedIndex)) return requestedIndex;
+
+        const candidateIndexes = Array.from(
+            { length: placementCount },
+            (_, candidatePlacement) =>
+                baseIndex + candidatePlacement * placementStep
+        )
+            .filter(
+                (candidateIndex) =>
+                    candidateIndex !== requestedIndex &&
+                    candidateIndex <= lastAlignedStartIndex
+            )
+            .sort(
+                (first, second) =>
+                    Math.abs(first - requestedIndex) -
+                        Math.abs(second - requestedIndex) ||
+                    second - first
+            );
+
+        return candidateIndexes.find(canRearrangeAt) ?? requestedIndex;
     };
 
     const commitDrop = (
         targetIndex: number,
-        item: { module: RackModule; originalIndex?: number },
+        item: DraggedRackItem,
         replaceOverlapping: boolean,
         copyDraggedModule: boolean
     ) => {
@@ -574,8 +1360,7 @@ export default function App() {
         updateReplaceModifier(false);
         updateCopyModifier(false);
 
-        const { module, originalIndex } = item;
-        const view: RackView = isRearView ? 'rear' : 'front';
+        const { module, originalIndex, view } = item;
         const placementOriginalIndex = copyDraggedModule ? undefined : originalIndex;
         const preserveModuleId =
             copyDraggedModule && originalIndex !== undefined
@@ -613,7 +1398,8 @@ export default function App() {
     const handlePointerDown = (
         e: React.PointerEvent<HTMLDivElement>,
         module: RackModule,
-        originalIndex?: number
+        originalIndex?: number,
+        view: RackView = isRearView ? 'rear' : 'front'
     ) => {
         if (e.button !== 0 || (e.target instanceof Element && e.target.closest('button'))) {
             return;
@@ -627,14 +1413,62 @@ export default function App() {
             startY: e.clientY,
             module,
             originalIndex,
+            view,
             started: false,
         };
-        setDraggedItem({ module, originalIndex });
+        setDraggedItem({ module, originalIndex, view });
         setDragPointerPosition({ x: e.clientX, y: e.clientY });
         setIsPointerDragging(false);
         setDragOverIndex(null);
         updateReplaceModifier(e.altKey);
         updateCopyModifier(e.ctrlKey);
+    };
+
+    const handleRackSlotPointerDown = (
+        e: React.PointerEvent<HTMLDivElement>,
+        module: RackModule | undefined,
+        startIndex: number,
+        view: RackView
+    ) => {
+        if (e.target instanceof Element && e.target.closest('button')) return;
+
+        if (!e.shiftKey) {
+            if (module) handlePointerDown(e, module, startIndex, view);
+            return;
+        }
+
+        e.preventDefault();
+        const bounds = e.currentTarget.getBoundingClientRect();
+        const slotCount = Number(e.currentTarget.dataset.rackSlotCount);
+        if (!Number.isInteger(slotCount) || slotCount < 1 || bounds.height <= 0) {
+            return;
+        }
+
+        const position = Math.max(
+            0,
+            Math.min(1, (e.clientY - bounds.top) / bounds.height)
+        );
+        const clickedIndex =
+            startIndex +
+            Math.min(Math.floor(position * slotCount), slotCount - 1);
+        const oppositeView: RackView = view === 'front' ? 'rear' : 'front';
+        const oppositeModule = getMountedRackModules(
+            rackSlots,
+            oppositeView
+        ).find(
+            (mounted) =>
+                clickedIndex >= mounted.startIndex &&
+                clickedIndex < mounted.endIndex
+        );
+
+        if (oppositeModule) {
+            handlePointerDown(
+                e,
+                oppositeModule.module,
+                oppositeModule.startIndex,
+                oppositeView
+            );
+        }
     };
 
     const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -654,7 +1488,16 @@ export default function App() {
         updateReplaceModifier(e.altKey);
         updateCopyModifier(e.ctrlKey);
         setDragOverIndex(
-            getDropTargetIndex(e.clientX, e.clientY, activeDrag.module)
+            getDropTargetIndex(
+                e.clientX,
+                e.clientY,
+                activeDrag.module,
+                activeDrag,
+                e.ctrlKey || copyModifierRef.current || isCopyModifierActive,
+                e.altKey ||
+                    replaceModifierRef.current ||
+                    isReplaceModifierActive
+            )
         );
     };
 
@@ -672,20 +1515,28 @@ export default function App() {
         const activeDrag = pointerDragRef.current;
         if (!activeDrag || activeDrag.pointerId !== e.pointerId) return;
 
-        const targetIndex = activeDrag.started
-            ? getDropTargetIndex(e.clientX, e.clientY, activeDrag.module)
-            : null;
         const replaceOverlapping =
             e.altKey || replaceModifierRef.current || isReplaceModifierActive;
         const copyDraggedModule =
             !replaceOverlapping &&
             (e.ctrlKey || copyModifierRef.current || isCopyModifierActive);
+        const targetIndex = activeDrag.started
+            ? getDropTargetIndex(
+                  e.clientX,
+                  e.clientY,
+                  activeDrag.module,
+                  activeDrag,
+                  copyDraggedModule,
+                  replaceOverlapping
+              )
+            : null;
         if (activeDrag.started && targetIndex !== null) {
             commitDrop(
                 targetIndex,
                 {
                     module: activeDrag.module,
                     originalIndex: activeDrag.originalIndex,
+                    view: activeDrag.view,
                 },
                 replaceOverlapping,
                 copyDraggedModule
@@ -715,6 +1566,7 @@ export default function App() {
         e.stopPropagation();
         setCustomName(module.name);
         setCustomU(module.uSize);
+        setCustomDepthMm(String(module.depthMm));
         setCustomType(module.type);
         setCustomColor(module.color || COLOR_OPTIONS[0].value);
         setCustomImage(module.image || null);
@@ -727,6 +1579,7 @@ export default function App() {
     const cancelEdit = () => {
         setCustomName('');
         setCustomU(1);
+        setCustomDepthMm(String(DEFAULT_PART_DEPTH_MM));
         setCustomType('generic');
         setCustomColor(COLOR_OPTIONS[0].value);
         setCustomImage(null);
@@ -736,22 +1589,54 @@ export default function App() {
         setEditingModuleId(null);
     };
 
+    const setCustomModuleType = (type: ModuleType) => {
+        const previousDefaultDepth =
+            customType === 'panel'
+                ? DEFAULT_PANEL_DEPTH_MM
+                : DEFAULT_PART_DEPTH_MM;
+        if (Number(customDepthMm) === previousDefaultDepth) {
+            const nextDefaultDepth =
+                type === 'panel' ? DEFAULT_PANEL_DEPTH_MM : DEFAULT_PART_DEPTH_MM;
+            setCustomDepthMm(String(nextDefaultDepth));
+        }
+        setCustomType(type);
+    };
+
     const openCustomPanelDesigner = () => {
         if (customType !== 'panel') {
-            setCustomType('panel');
+            setCustomModuleType('panel');
             setCustomPanelSockets([]);
         }
         setIsPanelDesignerOpen(true);
     };
 
+    const createCustomModuleId = (modules: RackModule[] = customLibrary) => {
+        const baseId = `custom-${Date.now()}`;
+        let id = baseId;
+        let suffix = 1;
+        while (modules.some((module) => module.id === id)) {
+            id = `${baseId}-${suffix}`;
+            suffix++;
+        }
+        return id;
+    };
+
     const createOrUpdateCustomModule = () => {
-        if (!customName) return;
+        const depthMm = Number(customDepthMm);
+        if (
+            !customName.trim() ||
+            !Number.isInteger(depthMm) ||
+            depthMm <= 0
+        ) {
+            return;
+        }
 
         if (editingModuleId) {
             // Update existing
             const updatedModuleData = {
                 name: customName,
                 uSize: customU,
+                depthMm,
                 type: customType,
                 color: customColor,
                 image: customImage || undefined,
@@ -791,9 +1676,10 @@ export default function App() {
         } else {
             // Create new
             const newMod: RackModule = {
-                id: `custom-${Date.now()}`,
+                id: createCustomModuleId(),
                 name: customName,
                 uSize: customU,
+                depthMm,
                 type: customType,
                 color: customColor,
                 image: customImage || undefined,
@@ -817,6 +1703,115 @@ export default function App() {
         }
     };
 
+    const downloadJson = (data: unknown, filename: string) => {
+        const blob = new Blob([JSON.stringify(data, null, 2)], {
+            type: 'application/json',
+        });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    };
+
+    const exportCustomModule = (module: RackModule) => {
+        const slug =
+            module.name
+                .trim()
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-|-$/g, '') || 'part';
+        downloadJson(
+            {
+                format: 'rack-planner-custom-module',
+                version: 1,
+                module,
+            },
+            `rack-planner-part-${slug}.json`
+        );
+    };
+
+    const exportCustomLibrary = () => {
+        const date = new Date().toISOString().slice(0, 10);
+        downloadJson(
+            {
+                format: 'rack-planner-custom-library',
+                version: 1,
+                modules: customLibrary,
+            },
+            `rack-planner-library-${date}.json`
+        );
+    };
+
+    const importCustomData = (event: React.ChangeEvent<HTMLInputElement>) => {
+        const input = event.currentTarget;
+        const file = input.files?.[0];
+        if (!file) return;
+
+        const reader = new FileReader();
+        reader.onload = () => {
+            try {
+                const data: unknown = JSON.parse(String(reader.result));
+                if (
+                    typeof data !== 'object' ||
+                    data === null ||
+                    !('format' in data) ||
+                    !('version' in data) ||
+                    data.version !== 1
+                ) {
+                    throw new Error('Unsupported custom part or library file');
+                }
+
+                if (data.format === 'rack-planner-custom-module') {
+                    if (!('module' in data)) {
+                        throw new Error('The custom part file does not contain a part');
+                    }
+                    const module = parseRackModule(data.module);
+                    setCustomLibrary((modules) => [
+                        ...modules,
+                        { ...module, id: createCustomModuleId(modules) },
+                    ]);
+                } else if (data.format === 'rack-planner-custom-library') {
+                    if (!('modules' in data)) {
+                        throw new Error('The custom library file does not contain a library');
+                    }
+                    const modules = parseCustomLibrary(data.modules);
+                    if (
+                        customLibrary.length > 0 &&
+                        !window.confirm(
+                            `Replace your current user library with ${modules.length} imported part(s)?`
+                        )
+                    ) {
+                        return;
+                    }
+                    setCustomLibrary(modules);
+                } else {
+                    throw new Error('Unsupported custom part or library file');
+                }
+
+                setLibraryTab('catalog');
+            } catch (error) {
+                console.error('Failed to import custom parts', error);
+                alert(
+                    error instanceof Error
+                        ? `Could not import this file: ${error.message}`
+                        : 'Could not import this file. Please select a valid Rack Planner part or library JSON file.'
+                );
+            } finally {
+                input.value = '';
+            }
+        };
+        reader.onerror = () => {
+            console.error('Failed to read custom parts file', reader.error);
+            alert('Could not read this file.');
+            input.value = '';
+        };
+        reader.readAsText(file);
+    };
+
     const clearCurrentView = () => {
         const view: RackView = isRearView ? 'rear' : 'front';
         if (confirm(`Clear all units from the ${view} view?`)) {
@@ -837,19 +1832,10 @@ export default function App() {
             rackSettings,
             rackSlots,
             customLibrary,
+            builtInDepthOverrides,
         };
-        const blob = new Blob([JSON.stringify(configuration, null, 2)], {
-            type: 'application/json',
-        });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
         const date = new Date().toISOString().slice(0, 10);
-        link.href = url;
-        link.download = `rack-plan-${date}.json`;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        URL.revokeObjectURL(url);
+        downloadJson(configuration, `rack-plan-${date}.json`);
     };
 
     const openRackConfiguration = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -859,31 +1845,36 @@ export default function App() {
         const reader = new FileReader();
         reader.onload = () => {
             try {
-                const configuration = JSON.parse(String(reader.result));
+                const configuration: unknown = JSON.parse(String(reader.result));
                 if (
+                    typeof configuration !== 'object' ||
+                    configuration === null ||
+                    Array.isArray(configuration) ||
+                    !('format' in configuration) ||
+                    !('version' in configuration) ||
+                    !('rackSettings' in configuration) ||
+                    !('rackSlots' in configuration) ||
+                    !('customLibrary' in configuration) ||
                     configuration.format !== 'rack-planner' ||
                     configuration.version !== 1 ||
-                    !configuration.rackSettings ||
                     !Array.isArray(configuration.rackSlots) ||
                     !Array.isArray(configuration.customLibrary)
                 ) {
                     throw new Error('Unsupported rack configuration');
                 }
 
-                const savedHeight = configuration.rackSettings.heightU;
-                const savedWidth = configuration.rackSettings.widthStandard;
-                if (
-                    !Number.isInteger(savedHeight) ||
-                    savedHeight < 4 ||
-                    savedHeight > 52 ||
-                    (savedWidth !== '19inch' && savedWidth !== '10inch')
-                ) {
-                    throw new Error('Invalid rack settings');
-                }
-
-                setRackSettings(configuration.rackSettings);
-                setRackSlots(configuration.rackSlots);
-                setCustomLibrary(configuration.customLibrary);
+                setRackSettings(parseRackSettings(configuration.rackSettings, true));
+                setRackSlots(parseRackSlots(configuration.rackSlots, true));
+                setCustomLibrary(
+                    parseCustomLibrary(configuration.customLibrary, true)
+                );
+                setBuiltInDepthOverrides(
+                    'builtInDepthOverrides' in configuration
+                        ? parseBuiltInDepthOverrides(
+                              configuration.builtInDepthOverrides
+                          )
+                        : {}
+                );
             } catch (error) {
                 console.error('Failed to open rack configuration', error);
                 alert('Could not open this rack configuration. Please select a valid Rack Planner JSON file.');
@@ -969,7 +1960,11 @@ export default function App() {
 
     // Group modules by type for the library view
     const getGroupedModules = () => {
-        const allModules = [...PREDEFINED_MODULES, ...customLibrary].filter((m) =>
+        const modulesWithDepthOverrides = PREDEFINED_MODULES.map((module) => ({
+            ...module,
+            depthMm: builtInDepthOverrides[module.id] ?? module.depthMm,
+        }));
+        const allModules = [...modulesWithDepthOverrides, ...customLibrary].filter((m) =>
             m.name.toLowerCase().includes(searchQuery.toLowerCase())
         );
 
@@ -982,6 +1977,10 @@ export default function App() {
             'accessory',
             'panel',
             'generic',
+            'video',
+            'audio',
+            'light',
+            'av',
         ];
 
         // Initialize groups in specific order
@@ -996,6 +1995,30 @@ export default function App() {
         return groups;
     };
 
+    const saveBuiltInDepth = (moduleId: string) => {
+        const depthMm = Number(builtInDepthDraft);
+        const builtInModule = PREDEFINED_MODULES_BY_ID.get(moduleId);
+        if (
+            !builtInModule ||
+            !Number.isInteger(depthMm) ||
+            depthMm <= 0
+        ) {
+            return;
+        }
+
+        setBuiltInDepthOverrides((overrides) => {
+            const updatedOverrides = { ...overrides };
+            if (depthMm === builtInModule.depthMm) {
+                delete updatedOverrides[moduleId];
+            } else {
+                updatedOverrides[moduleId] = depthMm;
+            }
+            return updatedOverrides;
+        });
+        setEditingBuiltInDepthId(null);
+        setBuiltInDepthDraft('');
+    };
+
     // --- Visual Components ---
 
     if (isLoading) {
@@ -1007,6 +2030,16 @@ export default function App() {
     }
 
     const activeDragView: RackView = isRearView ? 'rear' : 'front';
+    const draggedView = draggedItem?.view ?? activeDragView;
+    const depthOverlaps = getRackDepthOverlaps(
+        rackSlots,
+        rackSettings.depthMm
+    );
+    const depthOverlapWarnings = getDepthOverlapWarnings(depthOverlaps);
+    const sideViewDimensions = getRackSideViewDimensions(
+        rackSlots,
+        rackSettings.depthMm
+    );
     const isCopyPreviewActive =
         isCopyModifierActive && !isReplaceModifierActive;
     const previewOriginalIndex = isCopyPreviewActive
@@ -1014,14 +2047,14 @@ export default function App() {
         : draggedItem?.originalIndex;
     const previewIncomingModuleId =
         previewOriginalIndex !== undefined
-            ? getSlotModuleId(rackSlots[previewOriginalIndex], activeDragView) ??
+            ? getSlotModuleId(rackSlots[previewOriginalIndex], draggedView) ??
               `__drag-preview-${dragOverIndex}`
             : `__drag-preview-${dragOverIndex}`;
     const preservedModuleId =
         isCopyPreviewActive && draggedItem?.originalIndex !== undefined
             ? getSlotModuleId(
                   rackSlots[draggedItem.originalIndex],
-                  activeDragView
+                  draggedView
               ) ?? undefined
             : undefined;
     const currentDropPlan =
@@ -1031,7 +2064,7 @@ export default function App() {
                   draggedItem.module,
                   previewOriginalIndex,
                   previewIncomingModuleId,
-                  activeDragView,
+                  draggedView,
                   isReplaceModifierActive,
                   preservedModuleId
               )
@@ -1047,7 +2080,7 @@ export default function App() {
                   draggedItem.module,
                   draggedItem.originalIndex,
                   previewIncomingModuleId,
-                  activeDragView,
+                  draggedView,
                   true
               )
             : null;
@@ -1057,10 +2090,10 @@ export default function App() {
     const affectedModuleIds = new Set<string>();
     if (currentDropPlan) {
         rackSlots.forEach((slot, index) => {
-            const currentModuleId = getSlotModuleId(slot, activeDragView);
+            const currentModuleId = getSlotModuleId(slot, draggedView);
             const plannedModuleId = getSlotModuleId(
                 currentDropPlan[index],
-                activeDragView
+                draggedView
             );
             if (currentModuleId === plannedModuleId) return;
 
@@ -1076,7 +2109,7 @@ export default function App() {
                 ? null
                 : getSlotModuleId(
                       rackSlots[previewOriginalIndex],
-                      activeDragView
+                      draggedView
                   );
         for (
             let index = dragOverIndex;
@@ -1084,7 +2117,7 @@ export default function App() {
             index < rackSlots.length;
             index++
         ) {
-            const moduleId = getSlotModuleId(rackSlots[index], activeDragView);
+            const moduleId = getSlotModuleId(rackSlots[index], draggedView);
             if (moduleId !== null && moduleId !== sourceModuleId) {
                 replacedModuleIds.add(moduleId);
             }
@@ -1116,7 +2149,7 @@ export default function App() {
                     <div className="flex gap-4">
                         {/* Rack Settings in Header */}
                         <div className="flex items-center gap-2 bg-gray-100 dark:bg-gray-800 rounded px-2 py-1 text-xs">
-                            <span className="text-gray-500 font-medium">Size:</span>
+                            <span className="text-gray-500 font-medium">Height:</span>
                             <input
                                 type="number"
                                 min={4}
@@ -1126,6 +2159,30 @@ export default function App() {
                                 className="w-12 bg-transparent border-b border-gray-400 text-center focus:outline-none"
                             />
                             <span className="text-gray-500 font-medium">U</span>
+                            <span
+                                className="text-gray-500"
+                                title="Rack height converted from rack units"
+                            >
+                                {(rackSettings.heightU * MM_PER_U).toFixed(1)} mm
+                            </span>
+                            <div className="w-px h-4 bg-gray-300 dark:bg-gray-700 mx-1"></div>
+                            <label htmlFor="rack-depth" className="text-gray-500 font-medium">
+                                Depth:
+                            </label>
+                            <input
+                                id="rack-depth"
+                                type="number"
+                                min={1}
+                                step={1}
+                                value={rackDepthInput}
+                                onChange={(e) => updateRackDepth(e.target.value)}
+                                onBlur={commitRackDepth}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter') e.currentTarget.blur();
+                                }}
+                                className="w-14 bg-transparent border-b border-gray-400 text-center focus:outline-none"
+                            />
+                            <span className="text-gray-500 font-medium">mm</span>
                             <div className="w-px h-4 bg-gray-300 dark:bg-gray-700 mx-1"></div>
                             <select
                                 value={rackSettings.widthStandard}
@@ -1145,13 +2202,40 @@ export default function App() {
 
                     <div className="flex items-center gap-2">
                         <button
-                            onClick={() => setIsRearView((isRearView) => !isRearView)}
+                            onClick={() => {
+                                if (isSideView) {
+                                    setIsSideView(false);
+                                } else {
+                                    setIsRearView((isRearView) => !isRearView);
+                                }
+                            }}
                             className="flex items-center gap-1 rounded px-2 py-1 text-xs hover:bg-gray-200 dark:hover:bg-gray-800"
-                            aria-pressed={isRearView}
-                            title={isRearView ? 'Switch to front view' : 'Switch to rear view'}
+                            aria-pressed={!isSideView}
+                            title={
+                                isSideView
+                                    ? `Return to ${isRearView ? 'rear' : 'front'} view. Hold Shift while dragging to move opposite-side parts.`
+                                    : `Switch to ${isRearView ? 'front' : 'rear'} view. Hold Shift while dragging to move ${isRearView ? 'front' : 'rear'}-side parts.`
+                            }
                         >
                             <ArrowLeftRight size={16} />
-                            {isRearView ? 'Front view' : 'Rear view'}
+                            {isSideView
+                                ? `Return to ${isRearView ? 'rear' : 'front'} view`
+                                : isRearView
+                                  ? 'Front view'
+                                  : 'Rear view'}
+                        </button>
+                        <button
+                            onClick={() => setIsSideView((isSideView) => !isSideView)}
+                            className={`flex items-center gap-1 rounded px-2 py-1 text-xs hover:bg-gray-200 dark:hover:bg-gray-800 ${
+                                isSideView
+                                    ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300'
+                                    : ''
+                            }`}
+                            aria-pressed={isSideView}
+                            title="Toggle rack side view"
+                        >
+                            <PanelLeft size={16} />
+                            Side view
                         </button>
                         <button
                             onClick={saveRackConfiguration}
@@ -1219,16 +2303,28 @@ export default function App() {
                             ref={rackExportRef}
                             className="flex flex-col relative transition-all duration-500 ease-in-out shrink-0"
                             style={{
-                                width:
-                                    rackSettings.widthStandard === '19inch'
-                                        ? WIDTH_19_INCH
-                                        : WIDTH_10_INCH,
+                                width: isSideView
+                                    ? (sideViewDimensions.widthMm *
+                                          U_PIXELS) /
+                                      MM_PER_U
+                                    : rackSettings.widthStandard === '19inch'
+                                      ? WIDTH_19_INCH
+                                      : WIDTH_10_INCH,
 
                                 transform: `scale(${scale})`,
 
                                 transformOrigin: 'center center',
                             }}
                         >
+                            {isSideView ? (
+                                <RackSideView
+                                    rackSlots={rackSlots}
+                                    rackDepthMm={rackSettings.depthMm}
+                                    heightU={rackSettings.heightU}
+                                    overlaps={depthOverlaps}
+                                />
+                            ) : (
+                                <>
                             {/* Rack Roof */}
                             <div className="h-8 bg-gray-700 dark:bg-gray-800 rounded-t-sm flex items-center justify-center border-b border-gray-600 shadow-xl z-10 shrink-0">
                                 <div className="w-1/3 h-2 bg-black/20 rounded-full"></div>
@@ -1325,7 +2421,7 @@ export default function App() {
                                                 height: module.uSize * U_PIXELS,
                                             }}
                                         >
-                                            <div className="absolute inset-0 m-px opacity-30 grayscale">
+                                            <div className="absolute inset-0 m-px overflow-hidden border-2 border-dashed border-white/50 opacity-75 brightness-125">
                                                 <ModuleFace
                                                     module={module}
                                                     rackWidth={rackSettings.widthStandard}
@@ -1337,12 +2433,61 @@ export default function App() {
                                     );
                                 })}
 
+                                {rackSlots.map((slot, index) => {
+                                    const otherView: RackView = isRearView
+                                        ? 'front'
+                                        : 'rear';
+                                    const moduleId = getSlotModuleId(
+                                        slot,
+                                        otherView
+                                    );
+                                    const module = getSlotModule(slot, otherView);
+                                    const previousModuleId =
+                                        index > 0
+                                            ? getSlotModuleId(
+                                                  rackSlots[index - 1],
+                                                  otherView
+                                              )
+                                            : null;
+
+                                    if (
+                                        moduleId === null ||
+                                        !module ||
+                                        previousModuleId === moduleId ||
+                                        module.depthMm <= rackSettings.depthMm
+                                    ) {
+                                        return null;
+                                    }
+
+                                    const sideLabel =
+                                        otherView === 'front' ? 'Front' : 'Rear';
+
+                                    return (
+                                        <div
+                                            key={`opposite-depth-warning-${index}`}
+                                            aria-label={`${sideLabel} ${module.name}`}
+                                            className="pointer-events-none absolute inset-x-0 z-20"
+                                            style={{
+                                                top: index * (U_PIXELS / 2),
+                                                height: module.uSize * U_PIXELS,
+                                            }}
+                                        >
+                                            <OutOfRackWarning
+                                                module={module}
+                                                rackDepthMm={rackSettings.depthMm}
+                                                label={`${sideLabel} · ${module.name}`}
+                                                position="top"
+                                            />
+                                        </div>
+                                    );
+                                })}
+
                                 {currentDropPlan &&
                                     rackSlots.map((_, index) => {
                                         const previewSlot = currentDropPlan[index];
                                         const previewModuleId = getSlotModuleId(
                                             previewSlot,
-                                            activeDragView
+                                            draggedView
                                         );
                                         if (previewModuleId === null) return null;
 
@@ -1350,7 +2495,7 @@ export default function App() {
                                             index > 0
                                                 ? getSlotModuleId(
                                                       currentDropPlan[index - 1],
-                                                      activeDragView
+                                                      draggedView
                                                   )
                                                 : null;
                                         if (previousPreviewModuleId === previewModuleId) {
@@ -1359,7 +2504,7 @@ export default function App() {
 
                                         const previewModule = getSlotModule(
                                             previewSlot,
-                                            activeDragView
+                                            draggedView
                                         );
                                         if (!previewModule) return null;
 
@@ -1526,7 +2671,15 @@ export default function App() {
                                             data-rack-slot-count={Math.round(
                                                 renderedHeight / (U_PIXELS / 2)
                                             )}
-                                            className="relative z-[1] flex w-full transition-colors"
+                                            className="relative z-[1] flex w-full touch-none transition-colors"
+                                            onPointerDown={(e) =>
+                                                handleRackSlotPointerDown(
+                                                    e,
+                                                    module,
+                                                    index,
+                                                    view
+                                                )
+                                            }
                                             // Use renderedHeight. 
                                             // NOTE: Module Start slot calculates full height.
                                             style={{ height: renderedHeight, minHeight: renderedHeight }}
@@ -1553,9 +2706,6 @@ export default function App() {
                                                 {/* Occupied Module */}
                                                 {isModuleStart && module && (
                                                     <div
-                                                        onPointerDown={(e) =>
-                                                            handlePointerDown(e, module, index)
-                                                        }
                                                         className={`absolute inset-x-0 inset-y-0 m-px z-10 cursor-grab touch-none active:cursor-grabbing shadow-sm group-hover:shadow-lg transition-all ${
                                                             replacedModuleIds.has(moduleId)
                                                                 ? 'ring-4 ring-red-500'
@@ -1573,6 +2723,34 @@ export default function App() {
                                                                 isPowered={areAnimationsEnabled}
                                                                 face="front"
                                                             />
+
+                                                            <OutOfRackWarning
+                                                                module={module}
+                                                                rackDepthMm={
+                                                                    rackSettings.depthMm
+                                                                }
+                                                                position="bottom"
+                                                            />
+
+                                                            {(depthOverlapWarnings.get(
+                                                                `${view}:${index}`
+                                                            ) ?? []).map(
+                                                                ({
+                                                                    overlapMm,
+                                                                    otherModuleStartIndex,
+                                                                    otherModuleName,
+                                                                }) => (
+                                                                    <span
+                                                                        key={`${otherModuleStartIndex}-${overlapMm}`}
+                                                                        title={`Depth overlap: ${overlapMm} mm with ${otherModuleName}`}
+                                                                        className="pointer-events-none absolute right-1 top-1 z-20 max-w-[80%] break-words rounded bg-red-700/95 px-2 py-1 text-left text-[10px] font-bold leading-tight text-white shadow"
+                                                                    >
+                                                                        Depth overlap:{' '}
+                                                                        {overlapMm} mm with{' '}
+                                                                        {otherModuleName}
+                                                                    </span>
+                                                                )
+                                                            )}
 
                                                             {replacedModuleIds.has(moduleId) && (
                                                                 <span className="absolute left-6 top-1 z-20 rounded bg-red-600 px-2 py-1 text-[10px] font-bold text-white shadow">
@@ -1594,6 +2772,24 @@ export default function App() {
                                                                         {module.uSize}U
                                                                     </span>
                                                                     <button
+                                                                        type="button"
+                                                                        onClick={() => {
+                                                                            if (moduleId !== null) {
+                                                                                openMountedModuleEditor(
+                                                                                    view,
+                                                                                    moduleId,
+                                                                                    module
+                                                                                );
+                                                                            }
+                                                                        }}
+                                                                        className="ml-1 p-1 hover:text-indigo-300 transition-colors"
+                                                                        title={`Edit mounted ${module.name}`}
+                                                                        aria-label={`Edit mounted ${module.name}`}
+                                                                    >
+                                                                        <Pencil size={12} />
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
                                                                         onClick={() => {
                                                                             const newSlots = [
                                                                                 ...rackSlots,
@@ -1653,6 +2849,8 @@ export default function App() {
                             {/* Floor */}
                             <div className="h-4 bg-gray-800 rounded-b-lg shadow-lg z-10 shrink-0"></div>
                             <div className="absolute -bottom-6 left-4 right-4 h-4 bg-black/30 blur-xl"></div>
+                                </>
+                            )}
                         </div>
                     </section>
 
@@ -1674,6 +2872,30 @@ export default function App() {
                                 className={`flex-1 py-3 text-xs font-semibold uppercase tracking-wide ${libraryTab === 'custom' ? 'text-indigo-600 border-b-2 border-indigo-600' : 'text-gray-500 hover:bg-gray-50 dark:hover:bg-gray-800'}`}
                             >
                                 {editingModuleId ? 'Edit Module' : 'Add Custom'}
+                            </button>
+                        </div>
+                        <div className="flex gap-2 border-b border-gray-200 p-2 dark:border-gray-800">
+                            <input
+                                ref={customDataInputRef}
+                                type="file"
+                                accept=".json,application/json"
+                                onChange={importCustomData}
+                                className="hidden"
+                            />
+                            <button
+                                type="button"
+                                onClick={() => customDataInputRef.current?.click()}
+                                className="flex flex-1 items-center justify-center gap-1 rounded bg-gray-100 px-2 py-1.5 text-xs font-medium hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700"
+                            >
+                                <Upload size={13} /> Import Part/Library
+                            </button>
+                            <button
+                                type="button"
+                                onClick={exportCustomLibrary}
+                                disabled={customLibrary.length === 0}
+                                className="flex flex-1 items-center justify-center gap-1 rounded bg-gray-100 px-2 py-1.5 text-xs font-medium hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-gray-800 dark:hover:bg-gray-700"
+                            >
+                                <Download size={13} /> Export Library
                             </button>
                         </div>
 
@@ -1702,7 +2924,10 @@ export default function App() {
                                         return (
                                             <div key={type}>
                                                 <h3 className="sticky top-0 bg-white dark:bg-gray-900 z-10 py-1 text-[10px] font-bold uppercase tracking-wider text-gray-400 mb-2">
-                                                    {type}
+                                                    {type === 'av'
+                                                        ? 'A&V'
+                                                        : type.charAt(0).toUpperCase() +
+                                                          type.slice(1)}
                                                 </h3>
                                                 <div className="space-y-2">
                                                     {modules.map((module) => (
@@ -1750,13 +2975,29 @@ export default function App() {
                                                             {/* Meta - Simplified */}
                                                             <div className="flex items-center justify-between px-1">
                                                                 <div className="text-[10px] text-gray-700 dark:text-gray-300 font-medium leading-tight">
-                                                                    {module.name}
+                                                                    <div>{module.name}</div>
+                                                                    <div className="mt-0.5 text-[9px] font-normal text-gray-500">
+                                                                        {module.depthMm} mm deep
+                                                                    </div>
                                                                 </div>
                                                                 {module.id.startsWith(
                                                                     'custom-'
                                                                 ) && (
                                                                         <div className="flex items-center gap-1">
                                                                             <button
+                                                                                type="button"
+                                                                                onClick={(e) => {
+                                                                                    e.stopPropagation();
+                                                                                    exportCustomModule(module);
+                                                                                }}
+                                                                                title={`Export ${module.name}`}
+                                                                                aria-label={`Export ${module.name}`}
+                                                                                className="text-gray-400 hover:text-indigo-500"
+                                                                            >
+                                                                                <Download size={12} />
+                                                                            </button>
+                                                                            <button
+                                                                                type="button"
                                                                                 onClick={(e) =>
                                                                                     handleEditModule(
                                                                                         e,
@@ -1768,6 +3009,7 @@ export default function App() {
                                                                                 <Pencil size={12} />
                                                                             </button>
                                                                             <button
+                                                                                type="button"
                                                                                 onClick={(e) =>
                                                                                     deleteCustomModule(
                                                                                         e,
@@ -1780,7 +3022,112 @@ export default function App() {
                                                                             </button>
                                                                         </div>
                                                                     )}
+                                                                {PREDEFINED_MODULES_BY_ID.has(
+                                                                    module.id
+                                                                ) && (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={(e) => {
+                                                                            e.stopPropagation();
+                                                                            setEditingBuiltInDepthId(
+                                                                                module.id
+                                                                            );
+                                                                            setBuiltInDepthDraft(
+                                                                                String(
+                                                                                    module.depthMm
+                                                                                )
+                                                                            );
+                                                                        }}
+                                                                        title={`Edit ${module.name} depth`}
+                                                                        aria-label={`Edit ${module.name} depth`}
+                                                                        className="ml-2 text-gray-400 hover:text-indigo-500"
+                                                                    >
+                                                                        <Pencil size={12} />
+                                                                    </button>
+                                                                )}
                                                             </div>
+                                                            {editingBuiltInDepthId ===
+                                                                module.id && (
+                                                                <div
+                                                                    onPointerDown={(e) =>
+                                                                        e.stopPropagation()
+                                                                    }
+                                                                    className="flex items-center gap-1"
+                                                                >
+                                                                    <label
+                                                                        htmlFor={`builtin-depth-${module.id}`}
+                                                                        className="text-[10px] text-gray-500"
+                                                                    >
+                                                                        Depth mm
+                                                                    </label>
+                                                                    <input
+                                                                        id={`builtin-depth-${module.id}`}
+                                                                        type="number"
+                                                                        min={1}
+                                                                        step={1}
+                                                                        value={builtInDepthDraft}
+                                                                        onChange={(e) =>
+                                                                            setBuiltInDepthDraft(
+                                                                                e.target.value
+                                                                            )
+                                                                        }
+                                                                        onKeyDown={(e) => {
+                                                                            if (
+                                                                                e.key ===
+                                                                                'Enter'
+                                                                            ) {
+                                                                                e.preventDefault();
+                                                                                saveBuiltInDepth(
+                                                                                    module.id
+                                                                                );
+                                                                            } else if (
+                                                                                e.key ===
+                                                                                'Escape'
+                                                                            ) {
+                                                                                setEditingBuiltInDepthId(
+                                                                                    null
+                                                                                );
+                                                                            }
+                                                                        }}
+                                                                        className="w-20 rounded border border-gray-300 bg-white px-2 py-1 text-xs dark:border-gray-700 dark:bg-gray-900"
+                                                                    />
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() =>
+                                                                            saveBuiltInDepth(
+                                                                                module.id
+                                                                            )
+                                                                        }
+                                                                        disabled={
+                                                                            !Number.isInteger(
+                                                                                Number(
+                                                                                    builtInDepthDraft
+                                                                                )
+                                                                            ) ||
+                                                                            Number(
+                                                                                builtInDepthDraft
+                                                                            ) <= 0
+                                                                        }
+                                                                        className="rounded bg-indigo-600 px-2 py-1 text-[10px] text-white disabled:opacity-50"
+                                                                    >
+                                                                        Save
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => {
+                                                                            setEditingBuiltInDepthId(
+                                                                                null
+                                                                            );
+                                                                            setBuiltInDepthDraft(
+                                                                                ''
+                                                                            );
+                                                                        }}
+                                                                        className="rounded px-2 py-1 text-[10px] text-gray-500 hover:bg-gray-200 dark:hover:bg-gray-700"
+                                                                    >
+                                                                        Cancel
+                                                                    </button>
+                                                                </div>
+                                                            )}
                                                         </div>
                                                     ))}
                                                 </div>
@@ -1837,7 +3184,7 @@ export default function App() {
                                     </div>
                                 </div>
 
-                                <div className="grid grid-cols-2 gap-3">
+                                <div className="grid grid-cols-3 gap-3">
                                     <div className="space-y-1">
                                         <label className="text-xs font-medium text-gray-500">
                                             Height (U)
@@ -1856,13 +3203,28 @@ export default function App() {
                                     </div>
                                     <div className="space-y-1">
                                         <label className="text-xs font-medium text-gray-500">
+                                            Depth (mm)
+                                        </label>
+                                        <input
+                                            type="number"
+                                            min={1}
+                                            step={1}
+                                            value={customDepthMm}
+                                            onChange={(e) =>
+                                                setCustomDepthMm(e.target.value)
+                                            }
+                                            className="w-full bg-gray-100 dark:bg-gray-800 border-none rounded p-2 text-sm"
+                                        />
+                                    </div>
+                                    <div className="space-y-1">
+                                        <label className="text-xs font-medium text-gray-500">
                                             Type
                                         </label>
                                         <select
                                             value={customType}
                                             onChange={(e) => {
                                                 const type = e.target.value as ModuleType;
-                                                setCustomType(type);
+                                                setCustomModuleType(type);
                                             }}
                                             className="w-full bg-gray-100 dark:bg-gray-800 border-none rounded p-2 text-sm"
                                         >
@@ -1873,6 +3235,10 @@ export default function App() {
                                             <option value="power">Power</option>
                                             <option value="accessory">Accessory</option>
                                             <option value="panel">Custom Panel</option>
+                                            <option value="video">Video</option>
+                                            <option value="audio">Audio</option>
+                                            <option value="light">Light</option>
+                                            <option value="av">A&V</option>
                                         </select>
                                     </div>
                                 </div>
@@ -1897,22 +3263,73 @@ export default function App() {
                                     <label className="text-xs font-medium text-gray-500">
                                         Color
                                     </label>
-                                    <div className="flex items-center gap-2">
-                                        <div
-                                            className={`w-8 h-8 rounded border border-gray-300 dark:border-gray-600 ${customColor}`}
-                                        ></div>
-                                        <select
-                                            value={customColor}
-                                            onChange={(e) => setCustomColor(e.target.value)}
-                                            className="flex-1 bg-gray-100 dark:bg-gray-800 border-none rounded p-2 text-sm"
-                                        >
-                                            {COLOR_OPTIONS.map((opt) => (
-                                                <option key={opt.value} value={opt.value}>
-                                                    {opt.label}
-                                                </option>
-                                            ))}
-                                        </select>
-                                    </div>
+                                    <details
+                                        ref={colorPickerRef}
+                                        className="relative"
+                                        onBlur={(event) => {
+                                            const nextTarget = event.relatedTarget;
+                                            if (
+                                                !(nextTarget instanceof Node) ||
+                                                !event.currentTarget.contains(nextTarget)
+                                            ) {
+                                                event.currentTarget.open = false;
+                                            }
+                                        }}
+                                        onKeyDown={(event) => {
+                                            if (event.key === 'Escape') {
+                                                event.currentTarget.open = false;
+                                                event.currentTarget
+                                                    .querySelector('summary')
+                                                    ?.focus();
+                                            }
+                                        }}
+                                    >
+                                        <summary className="flex cursor-pointer list-none items-center gap-2 rounded bg-gray-100 p-2 text-sm dark:bg-gray-800">
+                                            <span
+                                                className={`h-6 w-6 shrink-0 rounded border border-gray-300 dark:border-gray-600 ${customColor}`}
+                                            />
+                                            <span className="flex-1">
+                                                {COLOR_OPTIONS.find(
+                                                    (option) => option.value === customColor
+                                                )?.label ?? 'Custom color'}
+                                            </span>
+                                            <ChevronDown
+                                                size={16}
+                                                className="shrink-0 text-gray-500"
+                                            />
+                                        </summary>
+                                        <div className="absolute left-0 right-0 z-50 mt-1 max-h-64 overflow-y-auto rounded-md border border-gray-200 bg-white shadow-xl dark:border-gray-700 dark:bg-gray-900">
+                                            <div className="grid grid-cols-2 gap-1 p-2">
+                                                {COLOR_OPTIONS.map((option) => (
+                                                    <button
+                                                        key={option.value}
+                                                        type="button"
+                                                        aria-pressed={
+                                                            customColor === option.value
+                                                        }
+                                                        onClick={() => {
+                                                            setCustomColor(option.value);
+                                                            if (colorPickerRef.current) {
+                                                                colorPickerRef.current.open = false;
+                                                            }
+                                                        }}
+                                                        className={`flex min-w-0 items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-gray-100 dark:hover:bg-gray-800 ${
+                                                            customColor === option.value
+                                                                ? 'bg-indigo-50 ring-1 ring-indigo-500 dark:bg-indigo-950/50'
+                                                                : ''
+                                                        }`}
+                                                    >
+                                                        <span
+                                                            className={`h-5 w-5 shrink-0 rounded border border-black/10 dark:border-white/20 ${option.value}`}
+                                                        />
+                                                        <span className="truncate">
+                                                            {option.label}
+                                                        </span>
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    </details>
                                 </div>
 
                                 {customType !== 'panel' && <div className="space-y-2">
@@ -1959,7 +3376,11 @@ export default function App() {
                                     <button
                                         type="button"
                                         onClick={createOrUpdateCustomModule}
-                                        disabled={!customName}
+                                        disabled={
+                                            !customName.trim() ||
+                                            !Number.isInteger(Number(customDepthMm)) ||
+                                            Number(customDepthMm) <= 0
+                                        }
                                         className="flex-1 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-md text-sm font-semibold shadow-sm transition-colors"
                                     >
                                         {editingModuleId ? 'Update Module' : 'Save to Library'}
@@ -1987,6 +3408,168 @@ export default function App() {
                     </aside>
                 </main>
             </div>
+            {mountedModuleEditTarget && (
+                <div
+                    className="fixed inset-0 z-[110] flex items-center justify-center bg-black/60 p-4"
+                    onClick={() => setMountedModuleEditTarget(null)}
+                    onKeyDown={(event) => {
+                        if (event.key === 'Escape') {
+                            setMountedModuleEditTarget(null);
+                        }
+                    }}
+                >
+                    <section
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="mounted-module-edit-title"
+                        className="w-full max-w-md space-y-4 rounded-lg border border-gray-200 bg-white p-5 text-gray-900 shadow-2xl dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
+                        onClick={(event) => event.stopPropagation()}
+                    >
+                        <div className="flex items-start justify-between gap-4">
+                            <div>
+                                <h2
+                                    id="mounted-module-edit-title"
+                                    className="text-base font-semibold"
+                                >
+                                    Edit mounted part or panel
+                                </h2>
+                                <p className="mt-1 text-xs text-gray-500">
+                                    Changes apply only to this rack instance and will not update the library.
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setMountedModuleEditTarget(null)}
+                                className="rounded px-2 py-1 text-sm text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800"
+                                aria-label="Close mounted part editor"
+                            >
+                                ×
+                            </button>
+                        </div>
+
+                        <label className="block space-y-1 text-xs font-medium text-gray-500">
+                            <span>Name</span>
+                            <input
+                                autoFocus
+                                type="text"
+                                value={mountedNameDraft}
+                                onChange={(event) =>
+                                    setMountedNameDraft(event.target.value)
+                                }
+                                className="w-full rounded bg-gray-100 p-2 text-sm text-gray-900 dark:bg-gray-800 dark:text-gray-100"
+                            />
+                        </label>
+
+                        <label className="block space-y-1 text-xs font-medium text-gray-500">
+                            <span>Depth (mm)</span>
+                            <input
+                                type="number"
+                                min={1}
+                                step={1}
+                                value={mountedDepthDraft}
+                                onChange={(event) =>
+                                    setMountedDepthDraft(event.target.value)
+                                }
+                                className="w-full rounded bg-gray-100 p-2 text-sm text-gray-900 dark:bg-gray-800 dark:text-gray-100"
+                            />
+                        </label>
+
+                        <div className="space-y-1">
+                            <span className="text-xs font-medium text-gray-500">
+                                Color
+                            </span>
+                            <details className="relative">
+                                <summary className="flex cursor-pointer list-none items-center gap-2 rounded bg-gray-100 p-2 text-sm dark:bg-gray-800">
+                                    <span
+                                        className={`h-6 w-6 shrink-0 rounded border border-gray-300 dark:border-gray-600 ${mountedColorDraft}`}
+                                        style={
+                                            mountedColorDraft.startsWith('#')
+                                                ? {
+                                                      backgroundColor:
+                                                          mountedColorDraft,
+                                                  }
+                                                : undefined
+                                        }
+                                    />
+                                    <span className="flex-1">
+                                        {COLOR_OPTIONS.find(
+                                            (option) =>
+                                                option.value === mountedColorDraft
+                                        )?.label ?? 'Current color'}
+                                    </span>
+                                    <ChevronDown
+                                        size={16}
+                                        className="shrink-0 text-gray-500"
+                                    />
+                                </summary>
+                                <div className="absolute left-0 right-0 z-50 mt-1 max-h-64 overflow-y-auto rounded-md border border-gray-200 bg-white shadow-xl dark:border-gray-700 dark:bg-gray-900">
+                                    <div className="grid grid-cols-2 gap-1 p-2">
+                                        {COLOR_OPTIONS.map((option) => (
+                                            <button
+                                                key={option.value}
+                                                type="button"
+                                                aria-pressed={
+                                                    mountedColorDraft ===
+                                                    option.value
+                                                }
+                                                onClick={(event) => {
+                                                    setMountedColorDraft(
+                                                        option.value
+                                                    );
+                                                    const details =
+                                                        event.currentTarget.closest(
+                                                            'details'
+                                                        );
+                                                    if (details) {
+                                                        details.open = false;
+                                                    }
+                                                }}
+                                                className={`flex min-w-0 items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-gray-100 dark:hover:bg-gray-800 ${
+                                                    mountedColorDraft ===
+                                                    option.value
+                                                        ? 'bg-indigo-50 ring-1 ring-indigo-500 dark:bg-indigo-950/50'
+                                                        : ''
+                                                }`}
+                                            >
+                                                <span
+                                                    className={`h-5 w-5 shrink-0 rounded border border-black/10 dark:border-white/20 ${option.value}`}
+                                                />
+                                                <span className="truncate">
+                                                    {option.label}
+                                                </span>
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            </details>
+                        </div>
+
+                        <div className="flex justify-end gap-2 pt-2">
+                            <button
+                                type="button"
+                                onClick={() => setMountedModuleEditTarget(null)}
+                                className="rounded bg-gray-100 px-3 py-2 text-sm hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                onClick={saveMountedModuleEdits}
+                                disabled={
+                                    !mountedNameDraft.trim() ||
+                                    !Number.isInteger(
+                                        Number(mountedDepthDraft)
+                                    ) ||
+                                    Number(mountedDepthDraft) <= 0
+                                }
+                                className="rounded bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                                Save mounted part
+                            </button>
+                        </div>
+                    </section>
+                </div>
+            )}
             {isPanelDesignerOpen && (
                 <CustomPanelDesigner
                     panelName={customName}
@@ -2019,7 +3602,7 @@ export default function App() {
                           ? `Copy ${draggedItem.module.name}`
                           : draggedItem.originalIndex === undefined
                             ? `Add ${draggedItem.module.name}`
-                            : `Move ${draggedItem.module.name}`}
+                            : `Move ${draggedItem.view !== activeDragView ? `${draggedItem.view} side ` : ''}${draggedItem.module.name}`}
                     {' · '}
                     {draggedItem.module.uSize}U
                 </div>

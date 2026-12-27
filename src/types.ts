@@ -1,4 +1,15 @@
-export type ModuleType = 'server' | 'network' | 'storage' | 'power' | 'accessory' | 'panel' | 'generic';
+export type ModuleType =
+    | 'server'
+    | 'network'
+    | 'storage'
+    | 'power'
+    | 'accessory'
+    | 'panel'
+    | 'generic'
+    | 'video'
+    | 'audio'
+    | 'light'
+    | 'av';
 export type RackWidth = '19inch' | '10inch';
 export type PanelSocketType =
     | 'powercon'
@@ -41,6 +52,7 @@ export interface RackModule {
     id: string;
     name: string;
     uSize: number;
+    depthMm: number;
     type: ModuleType;
     image?: string; // Data URL for custom image
     color?: string; // Tailwind color class or hex
@@ -59,4 +71,5 @@ export interface RackSlot {
 export interface RackSettings {
     heightU: number;
     widthStandard: RackWidth;
+    depthMm: number;
 }

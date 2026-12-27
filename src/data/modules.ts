@@ -1,8 +1,9 @@
 import type { RackModule } from '../types';
+import { DEFAULT_PART_DEPTH_MM } from '../utils/rackData';
 
 export const MODULE_HEIGHT_OPTIONS = [0.5, 1, 2, 3, 4, 5, 6, 8, 10] as const;
 
-export const PREDEFINED_MODULES: RackModule[] = [
+const CATALOG_MODULES: Omit<RackModule, 'depthMm'>[] = [
     // Generics
     { id: 'gen-05u', name: 'Generic 0.5U', uSize: 0.5, type: 'generic', color: 'bg-gray-700' },
     { id: 'gen-1u', name: 'Generic 1U', uSize: 1, type: 'generic', color: 'bg-gray-700' },
@@ -80,3 +81,8 @@ export const PREDEFINED_MODULES: RackModule[] = [
     },
 
 ];
+
+export const PREDEFINED_MODULES: RackModule[] = CATALOG_MODULES.map((module) => ({
+    ...module,
+    depthMm: DEFAULT_PART_DEPTH_MM,
+}));
