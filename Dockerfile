@@ -1,33 +1,48 @@
 # Stage 1: Build the React application
-FROM node:20-alpine AS builder
+FROM node:22-bookworm-slim AS builder
 
 WORKDIR /app
 
-# Copy package files and install dependencies
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 make g++ \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY package*.json ./
 RUN npm ci
 
-# Copy the rest of the source code
 COPY . .
-
-# Build the application
 RUN npm run build
 
-# Stage 2: Serve the application with Nginx
-FROM nginx:alpine
+# Install production dependencies separately so build tools stay out of the runtime image.
+FROM node:22-bookworm-slim AS production-dependencies
 
-# Remove default nginx static assets
-RUN rm -rf /usr/share/nginx/html/*
+WORKDIR /app
 
-# Fix CVE-2025-62408
-RUN apk add --no-cache --upgrade c-ares
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 make g++ \
+    && rm -rf /var/lib/apt/lists/*
 
-# Copy the built assets from the builder stage
-COPY --from=builder /app/dist /usr/share/nginx/html
+COPY package*.json ./
+RUN npm ci --omit=dev
 
-# Copy custom nginx configuration
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+# Stage 2: Serve the application and persistent API
+FROM node:22-bookworm-slim
 
+WORKDIR /app
+
+ENV NODE_ENV=production
+ENV DATA_DIR=/data
+ENV PORT=80
+
+COPY package.json ./
+COPY --from=production-dependencies /app/node_modules ./node_modules
+COPY --from=builder /app/dist ./dist
+COPY server ./server
+
+RUN mkdir -p /data && chown node:node /data
+USER node
+
+VOLUME ["/data"]
 EXPOSE 80
 
-CMD ["nginx", "-g", "daemon off;"]
+CMD ["node", "server/index.js"]

@@ -215,6 +215,39 @@ const getDepthOverlapWarnings = (overlaps: RackDepthOverlap[]) => {
     return warnings;
 };
 
+const saveSharedLibrary = async (modules: RackModule[]) => {
+    const response = await fetch('/api/library', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(modules),
+    });
+    if (!response.ok) {
+        throw new Error(`Library save failed with HTTP ${response.status}`);
+    }
+};
+
+const initializeSharedLibrary = async (modules: RackModule[]) => {
+    const response = await fetch('/api/library', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(modules),
+    });
+    if (!response.ok) {
+        throw new Error(`Library initialization failed with HTTP ${response.status}`);
+    }
+
+    const result: unknown = await response.json();
+    if (
+        typeof result !== 'object' ||
+        result === null ||
+        !('modules' in result) ||
+        !Array.isArray(result.modules)
+    ) {
+        throw new Error('Server returned invalid library data');
+    }
+    return parseCustomLibrary(result.modules, true);
+};
+
 const OutOfRackWarning = ({
     module,
     rackDepthMm,
@@ -619,84 +652,120 @@ export default function App() {
         setRackDepthInput(String(rackSettings.depthMm));
     }, [rackSettings.depthMm]);
 
-    // Load from LocalStorage on mount
+    // Keep rack settings local while loading the shared custom library from the server.
     useEffect(() => {
-        try {
-            const savedSettings = localStorage.getItem('rackSettings');
-            const savedSlots = localStorage.getItem('rackSlots');
-            const savedCustomLib = localStorage.getItem('customLibrary');
-            const savedBuiltInDepths = localStorage.getItem('builtInDepthOverrides');
+        let active = true;
+        let legacyLibrary: RackModule[] = [];
 
-            let initialHeight = 10;
-
-            if (savedSettings) {
-                const parsedSettings = parseRackSettings(
-                    JSON.parse(savedSettings),
-                    true
+        const load = async () => {
+            try {
+                const savedSettings = localStorage.getItem('rackSettings');
+                const savedSlots = localStorage.getItem('rackSlots');
+                const savedCustomLib = localStorage.getItem('customLibrary');
+                const savedBuiltInDepths = localStorage.getItem(
+                    'builtInDepthOverrides'
                 );
-                setRackSettings(parsedSettings);
-                initialHeight = parsedSettings.heightU;
-            }
 
-            if (savedCustomLib) {
-                setCustomLibrary(
-                    parseCustomLibrary(JSON.parse(savedCustomLib), true)
-                );
-            }
+                let initialHeight = 10;
+                if (savedSettings) {
+                    const parsedSettings = parseRackSettings(
+                        JSON.parse(savedSettings),
+                        true
+                    );
+                    setRackSettings(parsedSettings);
+                    initialHeight = parsedSettings.heightU;
+                }
 
-            if (savedBuiltInDepths) {
-                setBuiltInDepthOverrides(
-                    parseBuiltInDepthOverrides(JSON.parse(savedBuiltInDepths))
-                );
-            }
+                if (savedCustomLib) {
+                    legacyLibrary = parseCustomLibrary(
+                        JSON.parse(savedCustomLib),
+                        true
+                    );
+                    setCustomLibrary(legacyLibrary);
+                }
 
-            if (savedSlots) {
-                const parsedSlots = parseRackSlots(JSON.parse(savedSlots), true);
+                if (savedBuiltInDepths) {
+                    setBuiltInDepthOverrides(
+                        parseBuiltInDepthOverrides(JSON.parse(savedBuiltInDepths))
+                    );
+                }
 
-                // MIGRATION: Check if we need to migrate from 1U resolution to 0.5U resolution
-                // Old format: length === initialHeight
-                // New format: length === initialHeight * 2
-                if (parsedSlots.length === initialHeight) {
-                    console.log("Migrating rack slots to 0.5U resolution...");
-                    const newSlots: RackSlot[] = [];
+                if (savedSlots) {
+                    const parsedSlots = parseRackSlots(
+                        JSON.parse(savedSlots),
+                        true
+                    );
 
-                    parsedSlots.forEach(oldSlot => {
-                        // Create 2 new slots for each old slot
-                        // 1. Top Half (Original U position)
-                        newSlots.push({
-                            uPosition: oldSlot.uPosition,
-                            moduleId: oldSlot.moduleId,
-                            module: oldSlot.module,
-                            rearModuleId: oldSlot.rearModuleId,
-                            rearModule: oldSlot.rearModule,
+                    if (parsedSlots.length === initialHeight) {
+                        const newSlots: RackSlot[] = [];
+                        parsedSlots.forEach((oldSlot) => {
+                            newSlots.push({
+                                uPosition: oldSlot.uPosition,
+                                moduleId: oldSlot.moduleId,
+                                module: oldSlot.module,
+                                rearModuleId: oldSlot.rearModuleId,
+                                rearModule: oldSlot.rearModule,
+                            });
+                            newSlots.push({
+                                uPosition: oldSlot.uPosition - 0.5,
+                                moduleId: oldSlot.moduleId,
+                                module: oldSlot.module,
+                                rearModuleId: oldSlot.rearModuleId,
+                                rearModule: oldSlot.rearModule,
+                            });
                         });
-
-                        // 2. Bottom Half (U position - 0.5)
-                        newSlots.push({
-                            uPosition: oldSlot.uPosition - 0.5,
-                            moduleId: oldSlot.moduleId,
-                            module: oldSlot.module,
-                            rearModuleId: oldSlot.rearModuleId,
-                            rearModule: oldSlot.rearModule,
-                        });
-                    });
-
-                    setRackSlots(newSlots);
-                } else if (parsedSlots.length > 0) {
-                    setRackSlots(parsedSlots);
+                        setRackSlots(newSlots);
+                    } else if (parsedSlots.length > 0) {
+                        setRackSlots(parsedSlots);
+                    } else {
+                        initializeRack(initialHeight);
+                    }
                 } else {
                     initializeRack(initialHeight);
                 }
-            } else {
-                initializeRack(initialHeight);
+            } catch (error) {
+                console.error('Failed to load rack settings from localStorage', error);
+                initializeRack(10);
             }
-        } catch (error) {
-            console.error('Failed to load from localStorage', error);
-            // If loading fails, initialize with defaults
-            initializeRack(10);
-        } finally {
-            setIsLoading(false);
-        }
+
+            try {
+                const response = await fetch('/api/library');
+                if (!response.ok) {
+                    throw new Error(`Library load failed with HTTP ${response.status}`);
+                }
+                const result: unknown = await response.json();
+                if (
+                    typeof result !== 'object' ||
+                    result === null ||
+                    !('modules' in result) ||
+                    !Array.isArray(result.modules) ||
+                    !('initialized' in result) ||
+                    typeof result.initialized !== 'boolean'
+                ) {
+                    throw new Error('Server returned invalid library data');
+                }
+
+                if (result.initialized) {
+                    const modules = parseCustomLibrary(result.modules, true);
+                    if (active) setCustomLibrary(modules);
+                } else {
+                    const modules = await initializeSharedLibrary(legacyLibrary);
+                    if (active) setCustomLibrary(modules);
+                }
+            } catch (error) {
+                console.error('Failed to load shared custom library', error);
+                if (active) {
+                    setCustomLibrary(legacyLibrary);
+                }
+            } finally {
+                if (active) setIsLoading(false);
+            }
+        };
+
+        void load();
+        return () => {
+            active = false;
+        };
     }, []);
 
     // Save to LocalStorage on changes
@@ -711,6 +780,19 @@ export default function App() {
             );
         }
     }, [rackSettings, rackSlots, customLibrary, builtInDepthOverrides, isLoading]);
+
+    useEffect(() => {
+        if (isLoading) return;
+
+        const timeout = window.setTimeout(() => {
+            void saveSharedLibrary(customLibrary)
+                .catch((error: unknown) => {
+                    console.error('Failed to save shared custom library', error);
+                });
+        }, 400);
+
+        return () => window.clearTimeout(timeout);
+    }, [customLibrary, isLoading]);
 
     useEffect(() => {
         if (isLoading) return;

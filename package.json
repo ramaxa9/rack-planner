@@ -1,17 +1,19 @@
 {
     "name": "rack-planner",
     "private": true,
-    "version": "1.0.6",
+    "version": "1.0.0",
     "type": "module",
     "scripts": {
         "dev": "vite",
+        "server": "node server/index.js",
         "build": "tsc -b && vite build",
         "lint": "eslint .",
         "format": "prettier --write .",
         "preview": "vite preview",
-        "publish:docker": "node -e \"const v=require('./package.json').version; const cmd = 'docker build -t brankko/rack-planner:'+v+' -t brankko/rack-planner:latest . && docker push brankko/rack-planner:'+v+' && docker push brankko/rack-planner:latest'; require('child_process').execSync(cmd, {stdio: 'inherit'})\""
+        "publish:docker": "sh scripts/publish-docker.sh"
     },
     "dependencies": {
+        "better-sqlite3": "^13.2.0",
         "html-to-image": "^2.0.1",
         "jspdf": "^4.2.1",
         "lucide-react": "^0.556.0",

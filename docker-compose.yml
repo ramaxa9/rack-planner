@@ -1,6 +1,9 @@
 services:
   rack-planner:
+    image: ${IMAGE_NAME:-ramaxa9/rack-planner}:${IMAGE_TAG:-latest}
     build: .
     ports:
       - "1019:80"
+    volumes:
+      - ./data:/data
     restart: always

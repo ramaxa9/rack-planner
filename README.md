@@ -1,43 +1,37 @@
+## Fork of Rack Planner
+
+Rack Planner is a web-based tool designed to help you visually plan and organize your server racks. Whether you're working with a standard 19-inch rack or a smaller 10-inch mini rack, our tool provides a simple and intuitive interface to design your setup.
+
 ## Why
 Because author activity was last year. But stil this is his project and all credits. https://github.com/plagosus/rack-planner
 
 I will update sockets and parts library, in case some one want to help, fill free to open issue
 
 # One important thing - this is vibe codding. But it works
-## My changes/improvements.
- - **Rear/Front View** with clearer translucent outlines for parts mounted on the opposite face
- - **Rack and part depths** in millimeters, including editable built-in part depths and live rack-depth updates
- - **Side View** with front-mounted parts on the left, rear-mounted parts on the right, depth overlaps highlighted, and out-of-rack depth shown in red
- - **Front/rear depth warnings** show overlap amounts and opposing parts or panels, and label both active- and opposite-side parts that extend beyond rack depth
- - **Edit mounted part or panel name, depth, and color** without changing its library entry
- - **Move opposite-side parts** by holding Shift while dragging them in front/rear views
- - **Rearrange a full rack** by dragging a mounted part into occupied space; the planner reflows other mounted parts when a valid layout exists. Drops near the bottom snap to the lowest fitting slot, and an infeasible half-slot within a multi-unit part moves to the nearest feasible half
- - **Import/export custom parts and the complete user library** (WIP)
- - **Save/restore project** (WIP)
- - **Export as pdf/png**
- - **Custom panel designer** [Screenshot](panel_designer2.png) you can place various sockets on panel - powercon/xlr/ethercon etc.(i will update this list) You can batch add sockets 
-
- # Plans
- - **Wiring/Patch**
- - **Reports** for patch/wiring, for custon panels
- - **Docker**
----
----
----
-
-# Original README
-## Rack Planner
-
-Rack Planner is a web-based tool designed to help you visually plan and organize your server racks. Whether you're working with a standard 19-inch rack or a smaller 10-inch mini rack, our tool provides a simple and intuitive interface to design your setup.
-
-## Features
-
+## Features/improvements.
 - **Visual Rack Planning:** Drag and drop components into a visual representation of your rack.
 - **Support for Multiple Rack Sizes:** Plan for both 19-inch and 10-inch racks.
 - **Component Library:** A library of common and generic rack-mountable items is available to get you started.
+- **Rear/Front View** with clearer translucent outlines for parts mounted on the opposite face
+- **Rack and part depths** in millimeters, including editable built-in part depths and live rack-depth updates
+- **Side View** with front-mounted parts on the left, rear-mounted parts on the right, depth overlaps highlighted, and out-of-rack depth shown in red
+- **Front/rear depth warnings** show overlap amounts and opposing parts or panels, and label both active- and opposite-side parts that extend beyond rack depth
+- **Edit mounted part or panel name, depth, and color** without changing its library entry
+- **Move opposite-side parts** by holding Shift while dragging them in front/rear views
+- **Rearrange a full rack** by dragging a mounted part into occupied space; the planner reflows other mounted parts when a valid layout exists. Drops near the bottom snap to the lowest fitting slot, and an infeasible half-slot within a multi-unit part moves to the nearest feasible half
+- **Import/export custom parts and the complete user library** (WIP)
+- **Save/restore project** (WIP)
+- **Export as pdf/png**
+- **Custom panel designer** [Screenshot](panel_designer2.png) Design rack panels with grid-snapped SVG sockets. Add SVGs to `src/assets/sockets` using `NAME_WIDTHxHEIGHT[_IN|_OUT].svg`; the designer parses each filename to build the searchable socket catalog. Socket placements and quantities are saved with the panel.
 - **Custom Items:** Create your own custom items for your 3D printed parts or DIY projects.
-- **Custom Panels:** Design rack-width panels with grid-snapped SVG sockets. Add SVGs to `src/assets/sockets` using `NAME_WIDTHxHEIGHT[_IN|_OUT].svg`; the designer parses each filename to build the searchable socket catalog. Socket placements and quantities are saved with the panel.
 - **Work in Progress:** This is a working prototype with more features to come, including public profiles to share your rack setup with friends.
+- **Docker** now mount data/ folder where database and uploaded images are stored
+
+ # Plans
+
+ - **Wiring/Patch**
+ - **Reports** for patch/wiring, for custon panels
+
 
 ## Getting Started
 
@@ -47,7 +41,7 @@ These instructions will get you a copy of the project up and running on your loc
 
 To run this project, you will need to have the following installed on your machine:
 
-- **Node.js:** Version 20.19.0 or higher (or 22.12.0 or higher)
+- **Node.js:** Version 22 or higher
 - **npm:** Version 10.x or higher (or the version of npm that comes with your Node.js installation)
 
 ### Installation
@@ -55,7 +49,7 @@ To run this project, you will need to have the following installed on your machi
 1.  Clone the repository to your local machine:
 
     ```bash
-    git clone https://github.com/plagosus/rack-planner.git
+    git clone https://github.com/ramaxa9/rack-planner.git
     ```
 
 2.  Navigate to the project directory:
@@ -100,15 +94,16 @@ You can run the application using Docker, either by building it locally or pulli
 
 ### Quick Start (Pre-built Image)
 
-If you just want to run the application without downloading the source code, you can pull the image from [Docker Hub](https://hub.docker.com/repository/docker/brankko/rack-planner):
+If you just want to run the application without downloading the source code, you can pull the image from [Docker Hub](https://hub.docker.com/r/ramaxa9/rack-planner):
 
 1.  Make sure you have Docker installed.
 2.  Run the following command:
 
     ```bash
-    docker run -d -p 1019:80 brankko/rack-planner:latest
+mkdir -p data
+docker run -d -p 1019:80 -v "$(pwd)/data:/data" ramaxa9/rack-planner:latest
     ```
-    *(You can change `1019` to any port you prefer, e.g., `-p 8080:80`)*
+*(You can change `1019` to any port you prefer, e.g., `-p 8080:80`.) The mounted folder stores the SQLite database and uploaded images.*
 
 3.  Access the application at [http://localhost:1019](http://localhost:1019).
 
@@ -120,21 +115,11 @@ If you have cloned the repository and want to build the Docker image yourself:
 2.  Run the following command:
 
     ```bash
-    docker-compose up --build -d
+    docker compose up --build -d
     ```
 
 3.  Access the application at [http://localhost:1019](http://localhost:1019).
 
-### Publishing
+Compose mounts `./data` into the container. The SQLite database and uploaded image files are kept there; rack layouts and settings continue to be saved in each browser. On first startup with an empty database, the current browser's custom parts and panels are migrated from `localStorage`.
 
-To publish the Docker image to a registry (e.g., Docker Hub), you can use the built-in script:
-
-```bash
-npm run publish:docker
-```
-
-This will build and push the image with tags `1.0.0` and `latest` to `brankko/rack-planner`. Ensure you are logged in (`docker login`) before running this.
-
-## Accessing the Application
-
-Once you have the development server running with `npm run dev`, you can access the application by opening your web browser and navigating to [http://localhost:5173](http://localhost:5173).
+When developing without Docker, run `npm run server` in one terminal and `npm run dev` in another. The API stores its database and image files in the project’s `data` folder. The custom library is shared and writable by all site visitors, so restrict access if visitors should not be able to change it.
